@@ -1,0 +1,234 @@
+"""
+Phase 2: ReAct agent core loop.
+
+The loop:
+  1. LLM sees question + conversation so far → outputs THOUGHT + ACTION + INPUT
+  2. We call the tool → get OBSERVATION
+  3. OBSERVATION is appended and we loop
+  4. When LLM outputs FINAL_ANSWER → we return
+
+Each iteration yields a step dict so callers can stream progress live.
+"""
+
+import re
+import logging
+from dotenv import load_dotenv
+load_dotenv()
+from groq import Groq
+
+from config import CHAT_MODEL, GROQ_API_KEY
+from tools import call_tool
+from agent_prompt import build_agent_prompt, build_synthesis_prompt
+
+groq_client = Groq(api_key=GROQ_API_KEY)
+
+log = logging.getLogger("agent")
+
+MAX_STEPS     = 8   # prevent infinite loops
+MAX_OBS_CHARS = 600  # keep context short for the 3B model
+
+COMPARISON_KEYWORDS = {
+    "compare", "versus", "vs", "difference", "contrast", "both", "between",
+    "stronger", "strongest", "weakest", "powerful", "who wins", "better",
+    "rank", "ranking", "among", "which", "who is the"
+}
+
+def _max_searches(question: str) -> int:
+    """
+    Scale search limit by question complexity:
+    - Simple (who/what is X)          → 1 search
+    - Comparison of 2 subjects        → 2 searches
+    - Ranking / 3+ subjects           → 3 searches
+    """
+    lower = question.lower()
+
+    is_comparison = any(kw in lower for kw in COMPARISON_KEYWORDS)
+    if not is_comparison:
+        return 1
+
+    # Count subjects by commas + "and" as a rough proxy
+    subject_count = lower.count(',') + lower.count(' and ') + 1
+    if subject_count >= 3:
+        return 3
+    return 2
+
+
+# ─── LLM call ──────────────────────────────────────────────────────────────
+
+def _llm(prompt: str) -> str:
+    response = groq_client.chat.completions.create(
+        model=CHAT_MODEL,
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.2,
+        top_p=0.9,
+        max_tokens=2048,
+        stop=["OBSERVATION:"],  # halt before LLM can fake tool results
+    )
+    return response.choices[0].message.content.strip()
+
+
+# ─── Output parser ─────────────────────────────────────────────────────────
+
+def _parse(text: str) -> dict:
+    """
+    Extract structured fields from one LLM turn.
+    Returns a dict with whatever fields were found.
+    """
+    result = {}
+
+    thought = re.search(r"THOUGHT\s*:\s*(.+?)(?=ACTION\s*:|FINAL_ANSWER\s*:|$)", text, re.S | re.I)
+    if thought:
+        result["thought"] = thought.group(1).strip()
+
+    action = re.search(r"ACTION\s*:\s*(\w+)", text, re.I)
+    if action:
+        result["action"] = action.group(1).strip()
+
+    inp = re.search(r"INPUT\s*:\s*(.+?)(?=OBSERVATION\s*:|THOUGHT\s*:|FINAL_ANSWER\s*:|$)", text, re.S | re.I)
+    if inp:
+        result["input"] = inp.group(1).strip()
+
+    final = re.search(r"FINAL_ANSWER\s*:\s*(.+)", text, re.S | re.I)
+    if final:
+        result["final_answer"] = final.group(1).strip()
+
+    return result
+
+
+# ─── ReAct loop ────────────────────────────────────────────────────────────
+
+def run_agent(question: str, history: list = None):
+    """
+    Generator. Yields one dict per step:
+
+      {"type": "thought",      "content": "..."}
+      {"type": "action",       "tool": "...", "input": "..."}
+      {"type": "observation",  "content": "...", "sources": [...]}
+      {"type": "final_answer", "content": "...", "sources": [...], "steps": N}
+      {"type": "error",        "content": "..."}
+    """
+    steps        = []
+    all_sources  = []
+    history      = history or []
+
+    tool_calls_made = 0
+    search_limit    = _max_searches(question)
+
+    for step_num in range(1, MAX_STEPS + 1):
+        prompt = build_agent_prompt(question, steps, history)
+        log.info(f"Agent step {step_num}/{MAX_STEPS}")
+
+        try:
+            raw = _llm(prompt)
+        except Exception as e:
+            yield {"type": "error", "content": f"LLM call failed: {e}"}
+            return
+
+        log.info(f"LLM raw output:\n{raw}")
+        parsed = _parse(raw)
+
+        if not parsed:
+            yield {"type": "error", "content": "Could not parse LLM output"}
+            return
+
+        # ── Final answer ────────────────────────────────────────────────────
+        # Reject FINAL_ANSWER if search limit hasn't been reached yet
+        if "final_answer" in parsed and tool_calls_made < search_limit:
+            log.warning(f"LLM answered after {tool_calls_made}/{search_limit} searches — forcing more")
+            steps.append({
+                "thought"    : parsed.get("thought", ""),
+                "observation": f"System: You have only searched {tool_calls_made} time(s). You must search {search_limit - tool_calls_made} more time(s) before answering.",
+            })
+            continue
+
+        if "final_answer" in parsed:
+            thought = parsed.get("thought", "")
+            if thought:
+                yield {"type": "thought", "content": thought}
+
+            yield {
+                "type"   : "final_answer",
+                "content": parsed["final_answer"],
+                "sources": list(dict.fromkeys(all_sources))[:5],
+                "steps"  : step_num,
+            }
+            return
+
+        # ── Tool call ───────────────────────────────────────────────────────
+        thought = parsed.get("thought", "")
+        action  = parsed.get("action", "")
+        inp     = parsed.get("input", "")
+
+        if thought:
+            yield {"type": "thought", "content": thought}
+
+        if not action:
+            real_searches = [s for s in steps if s.get("action") and not s.get("observation", "").startswith("System:")]
+            if len(real_searches) >= search_limit:
+                log.info(f"Thought-only loop after {len(real_searches)} searches — jumping to synthesis")
+                break
+            log.warning("No ACTION found, nudging LLM")
+            steps.append({"thought": thought, "observation": "System: You must choose an ACTION or give a FINAL_ANSWER."})
+            continue
+
+        # ── Detect repeated tool calls ──────────────────────────────────────
+        already_called = [(s["action"], s["input"]) for s in steps if s.get("action")]
+        if (action, inp) in already_called:
+            log.warning(f"Repeated tool call: {action}({inp}) — injecting redirect")
+            searched = ", ".join(f"{a}({i})" for a, i in already_called)
+            steps.append({
+                "thought"    : parsed.get("thought", ""),
+                "action"     : action,
+                "input"      : inp,
+                "observation": (
+                    f"System: You already searched for '{inp}' using {action}. "
+                    f"Tools called so far: {searched}. "
+                    f"Search for something different or give FINAL_ANSWER."
+                ),
+            })
+            continue
+
+        yield {"type": "action", "tool": action, "input": inp}
+        tool_calls_made += 1
+
+        # ── Execute tool ────────────────────────────────────────────────────
+        try:
+            result      = call_tool(action, inp)
+            obs_text    = result["text"][:MAX_OBS_CHARS]
+            obs_sources = result.get("sources", [])
+            all_sources.extend(obs_sources)
+        except Exception as e:
+            obs_text    = f"Tool error: {e}"
+            obs_sources = []
+
+        yield {"type": "observation", "content": obs_text, "sources": obs_sources}
+
+        steps.append({
+            "thought"    : thought,
+            "action"     : action,
+            "input"      : inp,
+            "observation": obs_text,
+        })
+
+        # ── Hard search cap — jump to synthesis immediately ─────────────────
+        if tool_calls_made >= search_limit:
+            log.info(f"Search limit reached ({search_limit}), going to synthesis")
+            break
+
+    # ── Max steps reached ───────────────────────────────────────────────────
+    log.warning(f"Agent hit max steps ({MAX_STEPS}), forcing synthesis")
+
+    try:
+        prompt = build_synthesis_prompt(question, steps, history)
+        raw    = _llm(prompt)
+        answer = raw.strip()
+    except Exception:
+        answer = "I was unable to complete the search within the step limit."
+
+    yield {
+        "type"   : "final_answer",
+        "content": answer,
+        "sources": list(dict.fromkeys(all_sources))[:5],
+        "steps"  : MAX_STEPS,
+        "warning": "max_steps_reached",
+    }

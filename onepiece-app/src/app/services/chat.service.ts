@@ -1,0 +1,347 @@
+import { Injectable } from '@angular/core';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { Observable, BehaviorSubject } from 'rxjs';
+import { environment } from '../../environments/environment';
+
+// ── Interfaces ─────────────────────────────────────────────────────────────
+
+export interface AgentStep {
+    type    : 'thought' | 'action' | 'observation' | 'final_answer' | 'error';
+    content ?: string;
+    tool    ?: string;
+    input   ?: string;
+    sources ?: string[];
+}
+
+export interface Message {
+    id         : string;
+    role       : 'user' | 'assistant';
+    content    : string;
+    sources    : string[];
+    timestamp  : Date;
+    streaming  ?: boolean;
+    cached     ?: boolean;
+    agentMode  ?: boolean;
+    agentSteps ?: AgentStep[];
+}
+
+export interface ChatResponse {
+    requestId: string;
+    sessionId: string;
+    answer   : string;
+    sources  : string[];
+    cached   : boolean;
+    timestamp: string;
+}
+
+export interface StreamChunk {
+    type    : 'sources' | 'token' | 'done' | 'error';
+    token   ?: string;
+    sources ?: string[];
+    message ?: string;
+}
+
+export interface HealthResponse {
+    status   : string;
+    service  : string;
+    timestamp: string;
+}
+
+export interface StatsResponse {
+    rag      : any;
+    cache    : any;
+    queue    : any;
+    session  : any;
+    timestamp: string;
+}
+
+// ── Service ────────────────────────────────────────────────────────────────
+
+@Injectable({
+    providedIn: 'root'
+})
+export class ChatService {
+    private apiUrl    = environment.apiUrl;
+    private sessionId = '';
+
+    // ── State ───────────────────────────────────────────────────────────────
+    private messagesSubject  = new BehaviorSubject<Message[]>([]);
+    private loadingSubject   = new BehaviorSubject<boolean>(false);
+    private errorSubject     = new BehaviorSubject<string>('');
+    private agentModeSubject = new BehaviorSubject<boolean>(false);
+
+    messages$  = this.messagesSubject.asObservable();
+    loading$   = this.loadingSubject.asObservable();
+    error$     = this.errorSubject.asObservable();
+    agentMode$ = this.agentModeSubject.asObservable();
+
+    get isAgentMode(): boolean { return this.agentModeSubject.value; }
+
+    constructor(private http: HttpClient) {
+        this.loadSession();
+    }
+
+    // ── Session management ──────────────────────────────────────────────────
+
+    private loadSession() {
+        this.sessionId = localStorage.getItem('sessionId') || '';
+    }
+
+    private saveSession(sessionId: string) {
+        this.sessionId = sessionId;
+        localStorage.setItem('sessionId', sessionId);
+    }
+
+    private getHeaders(): HttpHeaders {
+        const headers: any = {
+            'Content-Type'               : 'application/json',
+            'ngrok-skip-browser-warning' : 'true',
+            'Access-Control-Allow-Origin': '*'
+        };
+        if (this.sessionId) headers['x-session-id'] = this.sessionId;
+        return new HttpHeaders(headers);
+    }
+
+    // ── Agent mode ──────────────────────────────────────────────────────────
+
+    toggleAgentMode() {
+        this.agentModeSubject.next(!this.agentModeSubject.value);
+    }
+
+    // ── Message helpers ─────────────────────────────────────────────────────
+
+    private generateId(): string {
+        return Math.random().toString(36).substring(2, 9);
+    }
+
+    private addMessage(message: Message) {
+        const current = this.messagesSubject.value;
+        this.messagesSubject.next([...current, message]);
+    }
+
+    private updateLastMessage(update: Partial<Message>) {
+        const current = this.messagesSubject.value;
+        const updated = [...current];
+        const lastIdx = updated.length - 1;
+        if (lastIdx >= 0) updated[lastIdx] = { ...updated[lastIdx], ...update };
+        this.messagesSubject.next(updated);
+    }
+
+    // ── Send message ────────────────────────────────────────────────────────
+
+    async sendMessage(question: string): Promise<void> {
+        if (!question.trim()) return;
+
+        this.errorSubject.next('');
+        this.loadingSubject.next(true);
+
+        this.addMessage({
+            id       : this.generateId(),
+            role     : 'user',
+            content  : question,
+            sources  : [],
+            timestamp: new Date()
+        });
+
+        this.addMessage({
+            id       : this.generateId(),
+            role     : 'assistant',
+            content  : '',
+            sources  : [],
+            timestamp: new Date(),
+            streaming: true
+        });
+
+        try {
+            await this.streamResponse(question);
+        } catch (err: any) {
+            this.updateLastMessage({ content: 'Sorry, something went wrong.', streaming: false });
+            this.errorSubject.next(err.message || 'Request failed');
+        } finally {
+            this.loadingSubject.next(false);
+        }
+    }
+
+    // ── Send agent message ──────────────────────────────────────────────────
+
+    async sendAgentMessage(question: string): Promise<void> {
+        if (!question.trim()) return;
+
+        this.errorSubject.next('');
+        this.loadingSubject.next(true);
+
+        this.addMessage({
+            id       : this.generateId(),
+            role     : 'user',
+            content  : question,
+            sources  : [],
+            timestamp: new Date()
+        });
+
+        this.addMessage({
+            id        : this.generateId(),
+            role      : 'assistant',
+            content   : '',
+            sources   : [],
+            timestamp : new Date(),
+            streaming : true,
+            agentMode : true,
+            agentSteps: []
+        });
+
+        try {
+            await this.agentStreamResponse(question);
+        } catch (err: any) {
+            this.updateLastMessage({ content: 'Agent failed. Please try again.', streaming: false });
+            this.errorSubject.next(err.message || 'Agent request failed');
+        } finally {
+            this.loadingSubject.next(false);
+        }
+    }
+
+    // ── Stream chat response ────────────────────────────────────────────────
+
+    private streamResponse(question: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            fetch(`${this.apiUrl}/chat/stream`, {
+                method : 'POST',
+                headers: {
+                    'Content-Type'              : 'application/json',
+                    'ngrok-skip-browser-warning': 'true',
+                    ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
+                },
+                body: JSON.stringify({ question })
+            })
+            .then(response => {
+                const sid = response.headers.get('x-session-id');
+                if (sid) this.saveSession(sid);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const reader  = response.body!.getReader();
+                const decoder = new TextDecoder();
+                let buffer  = '';
+                let sources : string[] = [];
+                let content = '';
+
+                const read = (): Promise<void> =>
+                    reader.read().then(({ done, value }) => {
+                        if (done) { resolve(); return; }
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+                        buffer = lines.pop() || '';
+
+                        for (const line of lines) {
+                            if (!line.startsWith('data: ')) continue;
+                            try {
+                                const data: StreamChunk = JSON.parse(line.slice(6));
+                                if (data.type === 'sources' && data.sources) sources = data.sources;
+                                if (data.type === 'token'   && data.token)   {
+                                    content += data.token;
+                                    this.updateLastMessage({ content, sources, streaming: true });
+                                }
+                                if (data.type === 'done') {
+                                    this.updateLastMessage({ content, sources, streaming: false });
+                                    resolve(); return;
+                                }
+                                if (data.type === 'error') { reject(new Error(data.message || 'Stream error')); return; }
+                            } catch { }
+                        }
+                        return read();
+                    });
+
+                return read();
+            })
+            .catch(reject);
+        });
+    }
+
+    // ── Stream agent response ───────────────────────────────────────────────
+
+    private agentStreamResponse(question: string): Promise<void> {
+        return new Promise((resolve, reject) => {
+            fetch(`${this.apiUrl}/chat/agent/stream`, {
+                method : 'POST',
+                headers: {
+                    'Content-Type'              : 'application/json',
+                    'ngrok-skip-browser-warning': 'true',
+                    ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
+                },
+                body: JSON.stringify({ question })
+            })
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+                const reader  = response.body!.getReader();
+                const decoder = new TextDecoder();
+                let buffer = '';
+                let steps: AgentStep[] = [];
+
+                const read = (): Promise<void> =>
+                    reader.read().then(({ done, value }) => {
+                        if (done) { resolve(); return; }
+
+                        buffer += decoder.decode(value, { stream: true });
+                        const lines = buffer.split('\n');
+                        buffer = lines.pop() || '';
+
+                        for (const line of lines) {
+                            if (!line.startsWith('data: ')) continue;
+                            try {
+                                const step: AgentStep = JSON.parse(line.slice(6));
+
+                                if (step.type === 'final_answer') {
+                                    steps.push(step);
+                                    this.updateLastMessage({
+                                        content   : step.content || '',
+                                        sources   : step.sources || [],
+                                        streaming : false,
+                                        agentSteps: [...steps]
+                                    });
+                                    resolve(); return;
+                                }
+
+                                if (step.type === 'error') {
+                                    this.updateLastMessage({
+                                        content   : step.content || 'Agent error',
+                                        streaming : false,
+                                        agentSteps: [...steps]
+                                    });
+                                    resolve(); return;
+                                }
+
+                                steps.push(step);
+                                this.updateLastMessage({ agentSteps: [...steps], streaming: true });
+
+                            } catch { }
+                        }
+                        return read();
+                    });
+
+                return read();
+            })
+            .catch(reject);
+        });
+    }
+
+    // ── Health / Stats / Session ────────────────────────────────────────────
+
+    health(): Observable<HealthResponse> {
+        return this.http.get<HealthResponse>(`${this.apiUrl}/health`, { headers: this.getHeaders() });
+    }
+
+    stats(): Observable<StatsResponse> {
+        return this.http.get<StatsResponse>(`${this.apiUrl}/health/stats`, { headers: this.getHeaders() });
+    }
+
+    clearSession(): Observable<any> {
+        return this.http.delete(`${this.apiUrl}/chat/session`, { headers: this.getHeaders() });
+    }
+
+    clearMessages() {
+        this.messagesSubject.next([]);
+        this.errorSubject.next('');
+    }
+
+    getSessionId(): string { return this.sessionId; }
+}

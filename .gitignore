@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Environment / secrets
+.env
+*.jks
+ngrok.yml
+
+# RAG data (large files — regenerate with build_index.py)
+onepiece-rag/onepiece_data.json
+onepiece-rag/onepiece_chroma_db/
+onepiece-rag/index_log.txt
+onepiece-rag/index_progress.json
+onepiece-rag/failed_chunks.json
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Angular build output
+onepiece-app/www/
+onepiece-app/.angular/
+
+# Android build artifacts
+onepiece-app/android/app/build/
+onepiece-app/android/build/
+onepiece-app/android/.gradle/
+onepiece-app/android/capacitor-cordova-android-plugins/build/
+onepiece-app/android/app/release/
+
+# Misc
+*.log
+.DS_Store
+Thumbs.db

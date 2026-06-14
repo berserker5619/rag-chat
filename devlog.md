@@ -1,0 +1,143 @@
+# One Piece AI — Dev Log
+
+---
+
+## 2026-06-13
+
+### Added ReAct Agent (Phases 1–5)
+
+**New files:**
+- `onepiece-rag/tools.py` — 4 tools wrapping `_retrieve()`: search_wiki, get_character, get_arc, get_devil_fruit
+- `onepiece-rag/agent_prompt.py` — ReAct system prompt, build_agent_prompt(), build_synthesis_prompt()
+- `onepiece-rag/agent.py` — ReAct core loop (generator), MAX_STEPS=8
+
+**server.py changes:**
+- `init_tools(_retrieve)` called at end of lifespan
+- `AGENT_TIMEOUT = 600` added (separate from REQUEST_TIMEOUT = 120)
+- `POST /agent` endpoint — full agent run
+- `POST /agent/stream` endpoint — SSE streaming
+
+**Bugs fixed during testing:**
+1. LLM skipped tools → code guard rejecting FINAL_ANSWER before first tool call
+2. LLM faked OBSERVATION content → stop sequence `["OBSERVATION:"]` in Ollama options
+3. LLM repeated same tool call forever → repetition detector + redirect injection
+4. THOUGHT-only loops after ≥2 searches → early break, jump to synthesis
+5. Forced final answer output garbage → `build_synthesis_prompt()` (plain prompt, no ReAct format)
+6. Agent timeout on multi-tool questions → AGENT_TIMEOUT = 600s
+
+**Status:** Agent working. Simple questions (1 tool call) work perfectly. Medium questions (2-3 tools) work via synthesis fallback. Complex 4+ tool questions hit MAX_STEPS but still produce reasonable answers.
+
+---
+
+## 2026-06-13 (continued)
+
+### Phase 6 — Ionic UI (Agent Reasoning Steps)
+
+**Express BFF changes:**
+- `rag.js` — added `agentStream()` with 600s timeout
+- `chat.js` — added `POST /chat/agent/stream` route, pipes FastAPI SSE through
+
+**Angular changes:**
+- `chat.service.ts` — added `AgentStep` interface, `agentMode$` observable, `toggleAgentMode()`, `sendAgentMessage()` with SSE streaming
+- `home.page.ts` — agent mode toggle, `expandedSteps` set, `countSearches()`, routes `send()` to agent or chat based on mode
+- `home.page.html` — ⚡ toolbar button, orange agent mode bar, live step display (thought/action/observation), collapsed "N wiki searches" summary with expand/collapse
+- `home.page.scss` — agent bar, step colors (purple thoughts, yellow actions, green observations), spinner, analyzing dots, collapsed summary styles
+- `angular.json` — raised `anyComponentStyle` budget from 4kb to 10kb
+
+### Agent Bug Fixes (found during live testing)
+
+1. **LLM skipped tools** → code guard rejecting FINAL_ANSWER if tool_calls_made == 0
+2. **LLM faked OBSERVATIONs** → stop sequence `["OBSERVATION:"]` in Ollama options
+3. **LLM repeated same tool call** → repetition detector injects redirect
+4. **THOUGHT-only loops** → early break after ≥2 real searches + synthesis
+5. **Off-topic searches** (searched Luffy when asked about Shanks) → `_max_searches()`: 1 search for simple questions, 2 for comparison questions (detected via keywords). Hard cap breaks to synthesis immediately after limit hit.
+6. **Cluttered reasoning view** → filtered thoughts from expanded step list, only action + observation shown
+7. **"Searched N sources" misleading** → renamed to "N wiki searches"
+8. **Agent timeout** → `AGENT_TIMEOUT = 600s` separate from `REQUEST_TIMEOUT = 120s`
+
+### APK Build
+
+- Production build → `npx cap sync android` → `gradlew assembleRelease`
+- Old keystore password lost — generated new keystore (`onepiece.jks`, alias: onepiece, password: onepiece123)
+- Signed APK: `L:\LLM\onepiece-app\android\app\release\app-release.apk` (3.46 MB)
+- Requires uninstall of old APK before installing (signature changed)
+
+**Status:** All 6 phases complete. APK ready for S20+.
+
+---
+
+## 2026-06-14
+
+### Switched LLM from llama3.2:3b to mistral:latest
+
+**Why:** llama3.2:3b struggled with 3+ tool planning — entered THOUGHT loops after 2 searches. Mistral (4.4GB, already downloaded) has significantly better ReAct compliance.
+
+**Change:** `config.py` — `CHAT_MODEL = "mistral:latest"`
+
+**Improvement observed:** Multi-character ranking questions (3 subjects) now correctly execute 3 searches instead of falling back after 2. Answer quality noticeably better — direct rankings with evidence rather than hedging.
+
+**APK:** No rebuild needed — model runs server-side. Existing APK (3.46 MB, signed 2026-06-13) unchanged.
+
+---
+
+## 2026-06-14 (continued)
+
+### Refactored agent tools + added conversation memory
+
+**Tools (tools.py):**
+- Replaced 7 specialized tools (get_character, get_arc, get_devil_fruit, get_ship, get_location, get_organization, search_wiki) with 2 generic tools
+- `lookup(name)` — works for ANY named entity. Runs two searches (bare name + enriched query), merges all candidates via RRF, reranks once. ~380ms extra latency vs single search, negligible vs LLM inference time
+- `search_wiki(query)` — for general concepts, rankings, events without a specific named subject
+- Reasoning: specialized tools don't scale (One Piece has hundreds of entity types). Two tools cover everything
+
+**Conversation memory (server.py, agent.py, agent_prompt.py, chat.js, rag.js):**
+- AgentRequest now accepts history: List[Message]
+- History passed through: Express session → FastAPI → run_agent() → build_agent_prompt()
+- Last 3 conversation turns prepended to agent prompt (compact format, answers truncated to 200 chars)
+- chat.js agent route now parses SSE stream to capture final_answer and saves to session
+- Enables follow-up questions like "what about its awakening?" without re-stating context
+
+**Switched LLM from mistral:latest to qwen2.5:14b (9GB):**
+- Why: Mistral hedged on comparisons ("ranking cannot be established") despite synthesis prompt saying "make a call"
+- qwen2.5:14b is explicitly trained for instruction following and tool use
+- Result: direct answers ("Kaido is stronger") vs Mistral's hedging
+- Hardware: AMD Ryzen 7 8845HS, 32GB RAM — model runs comfortably on CPU
+- Inference speed: ~3-5 tokens/sec (slower than Mistral 7B but quality trade-off is worth it)
+
+---
+
+## 2026-06-14 (continued)
+
+### Switched LLM from local qwen2.5:14b to Groq API
+
+**Why:** qwen2.5:14b runs at 3-5 tokens/sec on CPU. Groq API (free tier) runs llama-3.3-70b-versatile at 300-500 tokens/sec — 100x faster, much higher quality, no local GPU needed.
+
+**Changes:**
+- `config.py` — `CHAT_MODEL = "llama-3.3-70b-versatile"`, `GROQ_API_KEY` added
+- `agent.py` — switched from `ollama.chat()` to Groq SDK client (`groq.Groq`)
+- `server.py` — `_generate()` and `_generate_stream()` use Groq SDK, updated SSE streaming loop (`chunk.choices[0].delta.content` vs `chunk.get('response')`)
+
+**Groq free tier limits:** 14,400 requests/day, 500,000 tokens/day — more than sufficient for a side project.
+
+**Embedding stays local:** nomic-embed-text via Ollama (no network call for retrieval).
+
+---
+
+### Replaced Ngrok with Cloudflare Tunnel
+
+**Why:** Ngrok free tier has browser warning popup and changes URL on restart. Cloudflare Tunnel is free, no popup, HTTPS by default.
+
+**Setup:**
+- Installed cloudflared via winget (`C:\Program Files (x86)\cloudflared\cloudflared.exe`)
+- Quick tunnel: `cloudflared tunnel --url http://localhost:3000 --no-autoupdate`
+- Current tunnel URL: `https://nylon-caps-network-ericsson.trycloudflare.com`
+- APK rebuilt and signed with new URL
+
+**Scripts added:**
+- `L:\LLM\start-all.ps1` — starts FastAPI + Express + Cloudflare tunnel, prints tunnel URL, warns if URL changed since APK was built
+- `L:\LLM\build-apk.ps1` — full APK rebuild pipeline (Angular build → cap sync → Gradle → sign)
+
+**Keystore:** regenerated (old one lost). `android/app/onepiece.jks`, alias: onepiece, password: onepiece123.
+Note: new signature required uninstall of old APK before installing new one.
+
+**Tunnel URL stability:** URL changes on cloudflared restart. Rebuild APK with `build-apk.ps1` when URL changes.

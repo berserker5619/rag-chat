@@ -1,0 +1,7 @@
+{
+  "name": "onepiece-app",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "angular-standalone"
+}

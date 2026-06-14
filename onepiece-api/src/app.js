@@ -1,0 +1,154 @@
+const express      = require('express');
+const helmet       = require('helmet');
+const cors         = require('cors');
+const compression  = require('compression');
+const rateLimit    = require('express-rate-limit');
+const { v4: uuidv4 } = require('uuid');
+
+const logger                = require('./middleware/logger');
+const { sessionMiddleware } = require('./middleware/session');
+const healthRoutes          = require('./routes/health');
+const chatRoutes            = require('./routes/chat');
+
+const app = express();
+
+// ── Security headers ────────────────────────────────────────────────────────
+app.use(helmet({
+  crossOriginResourcePolicy : { policy: "cross-origin" },
+  crossOriginOpenerPolicy   : { policy: "unsafe-none" },
+  crossOriginEmbedderPolicy : false,
+}));
+
+// ── CORS — allow Ionic + Capacitor + ngrok ──────────────────────────────────
+const allowedOrigins = [
+  'http://localhost',
+  'https://localhost',
+  'http://localhost:8100',
+  'https://localhost:8100',
+  'capacitor://localhost',      // Capacitor Android
+  'ionic://localhost',          // Ionic native
+  'https://precisely-nearby-foal.ngrok-free.app',
+  null,                         // some native requests have null origin
+  undefined
+];
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // Allow requests with no origin (mobile apps, curl, Postman)
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    // Allow all ngrok subdomains
+    if (origin.endsWith('.ngrok-free.app')) return callback(null, true);
+    // Allow in development
+    if (process.env.NODE_ENV === 'development') return callback(null, true);
+    callback(new Error(`CORS blocked: ${origin}`));
+  },
+  methods      : ['GET', 'POST', 'DELETE', 'OPTIONS', 'HEAD'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'x-session-id',
+    'x-request-id',
+    'ngrok-skip-browser-warning',
+    'Access-Control-Allow-Origin'
+  ],
+  exposedHeaders: ['x-session-id', 'x-request-id'],
+  credentials  : true,
+  preflightContinue: false,
+  optionsSuccessStatus: 204
+}));
+
+// ── Handle preflight for all routes ────────────────────────────────────────
+app.options('/{*path}', cors());
+
+// ── Compression ─────────────────────────────────────────────────────────────
+app.use(compression());
+
+// ── Body parsing ────────────────────────────────────────────────────────────
+app.use(express.json({ limit: '10kb' }));
+
+// ── Request ID ──────────────────────────────────────────────────────────────
+app.use((req, res, next) => {
+  req.id = uuidv4().substring(0, 8);
+  res.setHeader('x-request-id', req.id);
+  // Always add ngrok header to responses
+  res.setHeader('ngrok-skip-browser-warning', 'true');
+  next();
+});
+
+// ── Request logging ─────────────────────────────────────────────────────────
+app.use(logger);
+
+// ── Global rate limit ───────────────────────────────────────────────────────
+app.use(rateLimit({
+  windowMs       : parseInt(process.env.RATE_LIMIT_WINDOW_MS)    || 60000,
+  max            : parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 20,
+  standardHeaders: true,
+  legacyHeaders  : false,
+  skip           : (req) => {
+    // Skip rate limit for health checks
+    return req.path === '/health';
+  },
+  message: {
+    error  : 'Too many requests',
+    message: 'Rate limit exceeded — please wait before trying again'
+  }
+}));
+
+// ── Session ─────────────────────────────────────────────────────────────────
+app.use(sessionMiddleware);
+
+// ── Routes ──────────────────────────────────────────────────────────────────
+app.use('/health', healthRoutes);
+app.use('/chat',   chatRoutes);
+
+// ── Root ────────────────────────────────────────────────────────────────────
+app.get('/', (req, res) => {
+  res.json({
+    name     : 'One Piece Expert AI — Express API',
+    version  : '1.0.0',
+    status   : 'running',
+    endpoints: {
+      health      : 'GET  /health',
+      healthDeep  : 'GET  /health/deep',
+      stats       : 'GET  /health/stats',
+      chat        : 'POST /chat',
+      chatStream  : 'POST /chat/stream',
+      clearSession: 'DELETE /chat/session'
+    },
+    timestamp: new Date().toISOString()
+  });
+});
+
+// ── 404 handler ─────────────────────────────────────────────────────────────
+app.use((req, res) => {
+  res.status(404).json({
+    error    : 'Not found',
+    path     : req.path,
+    timestamp: new Date().toISOString()
+  });
+});
+
+// ── Global error handler ────────────────────────────────────────────────────
+app.use((err, req, res, next) => {
+  console.error(`[Error] ${err.message}`);
+
+  // Handle CORS errors specifically
+  if (err.message?.startsWith('CORS blocked')) {
+    return res.status(403).json({
+      error    : 'CORS error',
+      message  : err.message,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  res.status(err.status || 500).json({
+    error    : 'Internal server error',
+    message  : process.env.NODE_ENV === 'development'
+      ? err.message
+      : 'Something went wrong',
+    timestamp: new Date().toISOString()
+  });
+});
+
+module.exports = app;

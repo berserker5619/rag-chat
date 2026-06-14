@@ -1,0 +1,373 @@
+// ── Variables ──────────────────────────────────────────────────────────────
+
+$user-bg      : #f4a723;
+$user-text    : #1a1a1a;
+$assist-bg    : #1e1e1e;
+$assist-text  : #f0f0f0;
+$bg           : #111111;
+$input-bg     : #1a1a1a;
+$border       : #2a2a2a;
+$source-color : #f4a72380;
+
+// ── Content ────────────────────────────────────────────────────────────────
+
+.chat-content {
+  --background: #{$bg};
+}
+
+// ── Message list ───────────────────────────────────────────────────────────
+
+.message-list {
+  display       : flex;
+  flex-direction: column;
+  padding       : 16px 12px;
+  gap           : 12px;
+  height        : 100%;
+  overflow-y    : auto;
+}
+
+// ── Message rows ───────────────────────────────────────────────────────────
+
+.message-row {
+  display        : flex;
+  align-items    : flex-end;
+  gap            : 8px;
+  animation      : fadeIn 0.2s ease;
+}
+
+.user-row {
+  justify-content: flex-end;
+}
+
+.assistant-row {
+  justify-content: flex-start;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+// ── Avatar ─────────────────────────────────────────────────────────────────
+
+.avatar {
+  width          : 32px;
+  height         : 32px;
+  border-radius  : 50%;
+  background     : #2a2a2a;
+  display        : flex;
+  align-items    : center;
+  justify-content: center;
+  font-size      : 18px;
+  flex-shrink    : 0;
+}
+
+// ── Messages ───────────────────────────────────────────────────────────────
+
+.message {
+  max-width    : 80%;
+  border-radius: 18px;
+  padding      : 12px 16px;
+
+  &.user-message {
+    background   : $user-bg;
+    border-radius: 18px 18px 4px 18px;
+  }
+
+  &.assistant-message {
+    background   : $assist-bg;
+    border-radius: 18px 18px 18px 4px;
+    border       : 1px solid $border;
+  }
+
+  &.streaming {
+    border-color: #f4a72350;
+  }
+}
+
+.message-text {
+  color      : $assist-text;
+  font-size  : 15px;
+  line-height: 1.5;
+  margin     : 0;
+  white-space: pre-wrap;
+  word-break : break-word;
+
+  .user-message & {
+    color: $user-text;
+  }
+}
+
+// ── Thinking indicator ─────────────────────────────────────────────────────
+
+.thinking {
+  display    : flex;
+  gap        : 4px;
+  padding    : 4px 0;
+  align-items: center;
+
+  span {
+    width           : 8px;
+    height          : 8px;
+    background      : #f4a723;
+    border-radius   : 50%;
+    animation       : bounce 1.2s infinite;
+    display         : inline-block;
+
+    &:nth-child(2) { animation-delay: 0.2s; }
+    &:nth-child(3) { animation-delay: 0.4s; }
+  }
+}
+
+@keyframes bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30%            { transform: translateY(-6px); opacity: 1; }
+}
+
+// ── Sources ────────────────────────────────────────────────────────────────
+
+.sources {
+  display    : flex;
+  flex-wrap  : wrap;
+  gap        : 4px;
+  margin-top : 8px;
+  align-items: center;
+
+  ion-icon {
+    color    : #f4a72380;
+    font-size: 12px;
+  }
+}
+
+.source-chip {
+  font-size     : 10px;
+  color         : #f4a72380;
+  background    : #f4a72315;
+  border        : 1px solid #f4a72330;
+  border-radius : 12px;
+  padding       : 2px 8px;
+}
+
+// ── Message actions ────────────────────────────────────────────────────────
+
+.message-actions {
+  display        : flex;
+  align-items    : center;
+  justify-content: space-between;
+  margin-top     : 4px;
+
+  ion-button {
+    --padding-start: 0;
+    --padding-end  : 0;
+    height         : 24px;
+    color          : #666;
+  }
+}
+
+.message-meta {
+  display        : flex;
+  justify-content: flex-end;
+  margin-top     : 4px;
+}
+
+.time {
+  font-size: 10px;
+  color    : #666;
+}
+
+// ── Input area ─────────────────────────────────────────────────────────────
+
+.input-toolbar {
+  --background: #{$input-bg};
+  --border-color: #{$border};
+  padding: 8px;
+}
+
+.input-container {
+  display    : flex;
+  align-items: flex-end;
+  gap        : 8px;
+  background : #2a2a2a;
+  border-radius: 24px;
+  padding    : 4px 4px 4px 16px;
+  border     : 1px solid $border;
+}
+
+.chat-input {
+  flex          : 1;
+  --background  : transparent;
+  --color       : #f0f0f0;
+  --placeholder-color: #666;
+  --padding-top : 8px;
+  --padding-bottom: 8px;
+  font-size     : 15px;
+  max-height    : 120px;
+}
+
+.send-button {
+  --padding-start: 0;
+  --padding-end  : 0;
+  width          : 40px;
+  height         : 40px;
+  flex-shrink    : 0;
+  margin         : 0;
+}
+
+// ── Title ──────────────────────────────────────────────────────────────────
+
+.title-text {
+  font-weight: 700;
+  font-size  : 18px;
+}
+
+// ── Agent mode bar ─────────────────────────────────────────────────────────
+
+.agent-bar {
+  display        : flex;
+  align-items    : center;
+  gap            : 6px;
+  background     : #1a1400;
+  border-bottom  : 1px solid #f4a72330;
+  padding        : 6px 16px;
+  font-size      : 12px;
+  color          : #f4a72399;
+
+  ion-icon { font-size: 14px; color: #f4a723; }
+}
+
+// ── Agent input border ──────────────────────────────────────────────────────
+
+.agent-input {
+  border-color: #f4a72360 !important;
+}
+
+// ── Agent steps container ──────────────────────────────────────────────────
+
+.agent-steps {
+  margin-bottom: 10px;
+  font-size    : 12px;
+}
+
+// ── Live steps (during streaming) ─────────────────────────────────────────
+
+.step-live {
+  display    : flex;
+  flex-direction: column;
+  gap        : 4px;
+  margin-bottom: 4px;
+}
+
+.step-thought {
+  display    : flex;
+  align-items: flex-start;
+  gap        : 5px;
+  color      : #9b8fd4;
+  font-style : italic;
+  line-height: 1.4;
+
+  ion-icon { font-size: 12px; flex-shrink: 0; margin-top: 2px; }
+}
+
+.step-action {
+  display    : flex;
+  align-items: center;
+  gap        : 5px;
+  color      : #f4a723;
+  font-weight: 500;
+
+  ion-icon { font-size: 12px; }
+}
+
+.step-obs {
+  display    : flex;
+  align-items: center;
+  gap        : 5px;
+  color      : #4caf50;
+
+  ion-icon { font-size: 12px; }
+}
+
+// ── Spinner for in-progress action ─────────────────────────────────────────
+
+.step-spinner {
+  display      : inline-block;
+  width        : 8px;
+  height       : 8px;
+  border        : 1.5px solid #f4a72350;
+  border-top-color: #f4a723;
+  border-radius: 50%;
+  animation    : spin 0.7s linear infinite;
+  margin-left  : 4px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+// ── "Analyzing..." indicator ───────────────────────────────────────────────
+
+.step-analyzing {
+  display    : flex;
+  align-items: center;
+  gap        : 4px;
+  color      : #f4a72399;
+  margin-top : 4px;
+
+  span {
+    width        : 5px;
+    height       : 5px;
+    background   : #f4a723;
+    border-radius: 50%;
+    animation    : bounce 1.2s infinite;
+    display      : inline-block;
+
+    &:nth-child(2) { animation-delay: 0.2s; }
+    &:nth-child(3) { animation-delay: 0.4s; }
+  }
+}
+
+// ── Collapsed summary (after completion) ──────────────────────────────────
+
+.steps-summary {
+  display        : flex;
+  align-items    : center;
+  gap            : 6px;
+  color          : #f4a72399;
+  cursor         : pointer;
+  padding        : 4px 0;
+  border-bottom  : 1px solid #f4a72320;
+  margin-bottom  : 8px;
+  user-select    : none;
+
+  ion-icon { font-size: 13px; }
+
+  .chevron {
+    margin-left: auto;
+    font-size  : 12px;
+  }
+
+  &:active { opacity: 0.7; }
+}
+
+// ── Expanded step list ─────────────────────────────────────────────────────
+
+.steps-expanded {
+  display       : flex;
+  flex-direction: column;
+  gap           : 5px;
+  padding       : 6px 0 8px;
+  border-bottom : 1px solid #f4a72220;
+  margin-bottom : 8px;
+}
+
+.step-item {
+  display: flex;
+}
+
+// ── Agent answer separator ─────────────────────────────────────────────────
+
+.agent-answer {
+  border-top : 1px solid #f4a72220;
+  padding-top: 8px;
+  margin-top : 2px;
+}
