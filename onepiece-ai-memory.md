@@ -40,7 +40,7 @@ Starts FastAPI (:8000) + Express (:3000) + Cloudflare tunnel, prints tunnel URL.
 | Reranker    | cross-encoder/ms-marco-MiniLM-L-6-v2          |
 | Backend     | FastAPI (Python) + Express (Node.js)          |
 | Frontend    | Ionic Angular + Capacitor Android             |
-| Tunnel      | Cloudflare quick tunnel (free)                |
+| Tunnel      | ngrok fixed domain (free)                     |
 
 ## Config (onepiece-rag/config.py)
 ```python
@@ -71,11 +71,11 @@ Two generic tools cover all One Piece entity types:
 - Prod URL    : set in `onepiece-app/src/environments/environment.prod.ts`
 - JAVA_HOME   : `L:\Program Files\Android Studio\jbr`
 
-## Cloudflare Tunnel
-- Exe: `C:\Program Files (x86)\cloudflared\cloudflared.exe`
-- Command: `cloudflared tunnel --url http://localhost:3000 --no-autoupdate`
-- URL changes on each restart → rebuild APK with `build-apk.ps1` when it changes
-- Current built URL: `https://nylon-caps-network-ericsson.trycloudflare.com`
+## ngrok Tunnel
+- Config: `L:\LLM\ngrok.yml` (authtoken + fixed domain)
+- Fixed domain: `https://precisely-nearby-foal.ngrok-free.app` (never changes)
+- Command: `ngrok start onepiece --config L:\LLM\ngrok.yml`
+- No APK rebuild needed on restart
 
 ## Data
 - Source          : One Piece Fandom Wiki XML export (7,955 pages)

@@ -1,4 +1,4 @@
 export const environment = {
   production: true,
-  apiUrl: 'https://nylon-caps-network-ericsson.trycloudflare.com'
+  apiUrl: 'https://precisely-nearby-foal.ngrok-free.app'
 };
