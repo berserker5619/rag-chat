@@ -141,3 +141,33 @@
 Note: new signature required uninstall of old APK before installing new one.
 
 **Tunnel URL stability:** URL changes on cloudflared restart. Rebuild APK with `build-apk.ps1` when URL changes.
+
+---
+
+## 2026-06-14 (continued)
+
+### Pushed to GitHub
+
+**Repo:** https://github.com/nizamudeen5619/onepiece-ai (private)
+
+**What's committed (118 files):**
+- `onepiece-rag/` — FastAPI server, agent, tools, prompts, build scripts
+- `onepiece-api/` — Express BFF (session, routing, SSE)
+- `onepiece-app/` — Ionic Angular source + Android project
+- `start-all.ps1`, `build-apk.ps1`, `devlog.md`, `architecture.md`
+
+**What's gitignored (sensitive / large / generated):**
+- `.env` — Groq API key (stays on machine)
+- `onepiece.jks` — keystore
+- `ngrok.yml` — ngrok auth token
+- `onepiece_data.json` — 57MB raw wiki data
+- `onepiece_chroma_db/` — vector DB (regenerate with build_index.py)
+- `node_modules/`, Android build artifacts, Angular www/
+
+**Config change:** `config.py` now reads `GROQ_API_KEY` from `.env` via python-dotenv instead of hardcoding it. Both `server.py` and `agent.py` call `load_dotenv()` on startup.
+
+**To clone and run on a new machine:**
+1. `git clone https://github.com/nizamudeen5619/onepiece-ai`
+2. Create `onepiece-rag/.env` with `GROQ_API_KEY=your_key`
+3. Run `pip install -r requirements.txt` + `npm install` in each dir
+4. Rebuild the ChromaDB index with `python build_index.py`

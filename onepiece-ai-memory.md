@@ -1,149 +1,138 @@
-# One Piece AI Project — Nizam's Local Setup
-Last updated: 2026-06-13 (agent added)
+# One Piece AI — Project Memory
+Last updated: 2026-06-14
 
 ## Project Location
+```
 L:\LLM\
-├── onepiece-rag\     # FastAPI RAG server (Python)
-├── onepiece-api\     # Express BFF (Node.js)
-├── onepiece-app\     # Ionic Angular mobile app
-├── ngrok.yml         # Ngrok static domain config
-└── start.ps1         # One-click startup script
+├── onepiece-rag\       # FastAPI RAG server + ReAct agent (Python)
+├── onepiece-api\       # Express BFF (Node.js)
+├── onepiece-app\       # Ionic Angular mobile app (Android APK)
+├── architecture.md     # Full architecture reference
+├── devlog.md           # Chronological dev log
+├── start-all.ps1       # Start everything (FastAPI + Express + Cloudflare tunnel)
+└── build-apk.ps1       # Full APK rebuild pipeline
+```
+
+## GitHub
+https://github.com/nizamudeen5619/onepiece-ai (private)
 
 ## Startup
-Run: powershell -ExecutionPolicy Bypass -File L:\LLM\start.ps1
-Or manually:
-1. Ollama     — auto runs on startup
-2. FastAPI    → cd L:\LLM\onepiece-rag && python -m uvicorn server:app --host 0.0.0.0 --port 8000 --reload
-3. Express    → cd L:\LLM\onepiece-api && npm run dev
-4. Ngrok      → ngrok start onepiece --config L:\LLM\ngrok.yml
+```powershell
+powershell -ExecutionPolicy Bypass -File L:\LLM\start-all.ps1
+```
+Starts FastAPI (:8000) + Express (:3000) + Cloudflare tunnel, prints tunnel URL.
 
 ## Ports
-- Ollama  : 11434
-- FastAPI : 8000
-- Express : 3000
-- Ngrok   : https://precisely-nearby-foal.ngrok-free.app → localhost:3000
+| Service       | Port  | Notes                              |
+|---------------|-------|------------------------------------|
+| Ollama        | 11434 | Must be running (embeddings)       |
+| FastAPI       | 8000  | RAG + agent                        |
+| Express       | 3000  | BFF — exposed via Cloudflare       |
+| Cloudflare    | —     | Quick tunnel → trycloudflare.com   |
 
 ## Stack
-- LLM        : mistral:latest via Ollama (switched from llama3.2:3b — better ReAct compliance, 3+ tool calls)
-- Embeddings : nomic-embed-text via Ollama
-- Vector DB  : ChromaDB (67,328 chunks from 7,955 One Piece wiki pages)
-- BM25       : rank-bm25 (loaded from onepiece_data.json on startup)
-- Reranker   : cross-encoder/ms-marco-MiniLM-L-6-v2 (sentence-transformers)
-- RAG        : FastAPI + Hybrid Search + RRF + Reranking (server.py)
-- API        : Express.js BFF with LRU cache, request queue, session management
-- App        : Ionic Angular standalone components + Capacitor Android
-- Tunnel     : Ngrok free static domain
+| Layer       | Tech                                          |
+|-------------|-----------------------------------------------|
+| LLM         | llama-3.3-70b-versatile via Groq API (remote) |
+| Embeddings  | nomic-embed-text via Ollama (local)           |
+| Vector DB   | ChromaDB — 67,328 chunks                      |
+| Keyword     | BM25 (rank-bm25)                              |
+| Reranker    | cross-encoder/ms-marco-MiniLM-L-6-v2          |
+| Backend     | FastAPI (Python) + Express (Node.js)          |
+| Frontend    | Ionic Angular + Capacitor Android             |
+| Tunnel      | Cloudflare quick tunnel (free)                |
 
-## RAG Pipeline (v3)
-Question
-  → Vector Search (15 candidates via ChromaDB)
-  + BM25 Search (15 candidates via rank-bm25)
-  → RRF Fusion (Reciprocal Rank Fusion, k=60)
-  → Cross-Encoder Reranker (top 5 final)
-  → LLM generates answer (llama3.2:3b)
+## Config (onepiece-rag/config.py)
+```python
+EMBEDDING_MODEL = "nomic-embed-text"
+CHAT_MODEL      = "llama-3.3-70b-versatile"
+GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")  # from .env
+CHROMA_DIR      = "./onepiece_chroma_db"
+COLLECTION_NAME = "onepiece"
+TOP_K           = 5
+CHUNK_SIZE      = 400
+```
+API key lives in `onepiece-rag/.env` — never committed.
+
+## Agent Tools (tools.py)
+Two generic tools cover all One Piece entity types:
+- `lookup(name)` — any named entity (character, ship, fruit, location, org…). Runs 2 queries (bare name + enriched), merges via RRF, reranks once.
+- `search_wiki(query)` — general concepts, rankings, events.
+
+## Conversation Memory
+- Express sessions store last N Q&A pairs per device
+- Each request passes last 3 turns as `history[]` to FastAPI
+- `build_agent_prompt()` prepends as PREVIOUS CONVERSATION block (answers capped at 200 chars)
+
+## APK
+- Release APK : `L:\LLM\onepiece-app\android\app\release\app-release.apk`
+- Keystore    : `L:\LLM\onepiece-app\android\app\onepiece.jks` (alias: onepiece, pass: onepiece123)
+- App ID      : `io.ionic.starter`
+- Prod URL    : set in `onepiece-app/src/environments/environment.prod.ts`
+- JAVA_HOME   : `L:\Program Files\Android Studio\jbr`
+
+## Cloudflare Tunnel
+- Exe: `C:\Program Files (x86)\cloudflared\cloudflared.exe`
+- Command: `cloudflared tunnel --url http://localhost:3000 --no-autoupdate`
+- URL changes on each restart → rebuild APK with `build-apk.ps1` when it changes
+- Current built URL: `https://nylon-caps-network-ericsson.trycloudflare.com`
+
+## Data
+- Source          : One Piece Fandom Wiki XML export (7,955 pages)
+- Total chunks    : 67,257 in `onepiece_data.json` (gitignored — 57MB)
+- ChromaDB chunks : 67,328 vectors (gitignored — large)
+- Chunk size      : ~400 words with 50 word overlap
+- Rebuild index   : `python build_index.py` (in onepiece-rag/)
 
 ## Key Files
 ### onepiece-rag (FastAPI)
-- config.py          # EMBEDDING_MODEL, CHAT_MODEL, CHROMA_DIR, COLLECTION_NAME, TOP_K=5
-- server.py          # FastAPI server with hybrid search + reranking + /agent endpoints
-- tools.py           # Agent tool definitions (search_wiki, get_character, get_arc, get_devil_fruit)
-- agent_prompt.py    # ReAct system prompt + build_agent_prompt() + build_synthesis_prompt()
-- agent.py           # ReAct core loop — generator, MAX_STEPS=8, stop sequence, repetition guard
-- build_index.py     # Parallel ChromaDB indexer with retry logic
-- parse_xml.py       # Fandom wiki XML parser
-- fix_failed.py      # Recovers failed chunks by re-chunking
-- onepiece_data.json # Single source of truth (67,257 chunks)
-- onepiece_chroma_db/# ChromaDB persistent storage (67,328 vectors)
+| File             | Purpose                                              |
+|------------------|------------------------------------------------------|
+| server.py        | FastAPI app, hybrid retrieval, _lookup(), endpoints  |
+| agent.py         | ReAct loop generator, MAX_STEPS=8                    |
+| agent_prompt.py  | System prompt, build_agent_prompt(), build_synthesis_prompt() |
+| tools.py         | lookup() + search_wiki() + call_tool() dispatcher    |
+| config.py        | All config constants, reads GROQ_API_KEY from env    |
+| build_index.py   | Parallel ChromaDB indexer with retry logic           |
+| .env             | GROQ_API_KEY (not committed)                         |
 
 ### onepiece-api (Express BFF)
-- src/app.js                    # Express setup, CORS, helmet, rate limiting
-- src/routes/chat.js            # Chat endpoints with validation + queue
-- src/routes/health.js          # Health + stats endpoints
-- src/middleware/cache.js        # LRU cache (100 items, 5min TTL)
-- src/middleware/queue.js        # Request queue (max 2 concurrent)
-- src/middleware/session.js      # In-memory session store (30min TTL)
-- src/middleware/logger.js       # Morgan request logger
-- src/services/rag.js            # FastAPI client with interceptors
-- .env                           # PORT, RAG_SERVICE_URL, PUBLIC_URL, etc.
+| File                        | Purpose                              |
+|-----------------------------|--------------------------------------|
+| src/routes/chat.js          | /chat and /chat/agent/stream routes  |
+| src/services/rag.js         | FastAPI client, agentStream()        |
+| src/middleware/session.js   | In-memory session store (30min TTL)  |
+| src/middleware/queue.js     | Max 2 concurrent requests            |
+| src/middleware/cache.js     | LRU cache (100 items, 5min TTL)      |
 
 ### onepiece-app (Ionic Angular)
-- src/app/home/home.page.ts      # Main chat page (standalone)
-- src/app/home/home.page.html    # Chat UI template
-- src/app/home/home.page.scss    # Dark theme styles
-- src/app/services/chat.service.ts # HTTP + SSE streaming service
-- src/app/app.routes.ts          # Lazy loaded routes
-- src/main.ts                    # Bootstrap with provideAnimations
-- src/environments/environment.ts      # localhost:3000 (dev)
-- src/environments/environment.prod.ts # ngrok URL (prod/APK)
-- capacitor.config.ts            # androidScheme: https, allowMixedContent
+| File                              | Purpose                           |
+|-----------------------------------|-----------------------------------|
+| src/app/home/home.page.ts         | Chat UI logic, agent mode toggle  |
+| src/app/home/home.page.html       | Chat template + agent step UI     |
+| src/app/services/chat.service.ts  | HTTP + SSE streaming, AgentStep   |
+| src/environments/environment.prod.ts | Prod API URL (Cloudflare tunnel) |
+| capacitor.config.ts               | androidScheme: https              |
 
-## Config Values
-- EMBEDDING_MODEL : nomic-embed-text
-- CHAT_MODEL      : mistral:latest
-- CHROMA_DIR      : ./onepiece_chroma_db
-- COLLECTION_NAME : onepiece
-- TOP_K           : 5
-- Ngrok domain    : precisely-nearby-foal.ngrok-free.app
+## Agent ReAct Guards
+1. Reject FINAL_ANSWER before `_max_searches()` limit reached
+2. Stop sequence `["OBSERVATION:"]` — prevents LLM faking tool results
+3. Repetition detector — injects redirect if same tool+input called twice
+4. Thought-only loop break — exits to synthesis after real searches done
+5. `build_synthesis_prompt()` at MAX_STEPS — plain prompt, no ReAct format
+6. `AGENT_TIMEOUT = 600s` (separate from `REQUEST_TIMEOUT = 120s`)
 
-## Data
-- Source         : One Piece Fandom Wiki XML export (7,955 pages, 94 skipped)
-- Total chunks   : 67,257 in onepiece_data.json
-- ChromaDB chunks: 67,328 (includes re-chunked failed chunks)
-- Failed chunks  : 0 remaining (fixed via fix_failed.py)
-- Chunk size     : ~400 words with 50 word overlap
+## LLM History
+| Model               | Status    | Reason changed                          |
+|---------------------|-----------|-----------------------------------------|
+| llama3.2:3b (local) | Replaced  | Struggled with 3+ tool planning         |
+| mistral:latest      | Replaced  | Hedged on comparisons                   |
+| qwen2.5:14b (local) | Replaced  | 3-5 tok/s, too slow                     |
+| llama-3.3-70b (Groq)| **Active**| 300-500 tok/s, direct answers, free     |
 
-## APK
-- Release APK : L:\LLM\onepiece-app\android\app\release\app-release.apk
-- Keystore    : L:\LLM\onepiece.jks  (alias: onepiece, password: onepiece123)
-- App ID      : io.ionic.starter
-- Device      : Samsung Galaxy S20+ (SM-G986B)
-
-## Architecture
-Phone (S20+) → Ngrok → Express:3000 → FastAPI:8000 → ChromaDB + BM25 + Reranker + Ollama
-
-## Agent (Phase 1-5 complete)
-
-### New Files (onepiece-rag/)
-- tools.py          — 4 tools wrapping _retrieve(), TOOLS registry, call_tool(), init_tools()
-- agent_prompt.py   — ReAct system prompt, build_agent_prompt(), build_synthesis_prompt()
-- agent.py          — ReAct core loop (generator), MAX_STEPS=8, MAX_OBS_CHARS=600
-
-### Tools
-- search_wiki(query)       general RAG search
-- get_character(name)      appends "abilities powers backstory history"
-- get_arc(name)            appends "arc story events battles"
-- get_devil_fruit(name)    appends "type powers awakening user"
-
-### server.py Changes
-- init_tools(_retrieve) called at end of lifespan
-- AGENT_TIMEOUT = 600 (separate from REQUEST_TIMEOUT = 120)
-- POST /agent         full agent run, returns steps + answer as JSON
-- POST /agent/stream  streams steps live as SSE
-
-### Agent Design
-- Stop sequence ["OBSERVATION:"] in Ollama options — prevents LLM from faking tool results
-- Compact history: old steps summarised at 150 chars, last observation shown in full
-- [Already searched: X, Y] header in every prompt turn
-- build_synthesis_prompt() used at MAX_STEPS — no ReAct format, just "answer from excerpts"
-
-### Bugs Fixed (in order found)
-1. LLM skipped tools → code guard: reject FINAL_ANSWER if tool_calls_made == 0
-2. LLM faked OBSERVATIONs → stop sequence ["OBSERVATION:"] in Ollama options
-3. LLM repeated same tool call → repetition detector injects redirect
-4. THOUGHT-only loops after ≥2 searches → early break + jump to synthesis
-5. Forced final answer was garbage → build_synthesis_prompt() (separate clean prompt)
-6. Agent timeout → AGENT_TIMEOUT = 600s
-
-### Known Limitation
-- llama3.2:3b struggles with 3+ tool planning — enters THOUGHT loops after 2 searches
-- Reliable for 1-2 tool questions; complex questions fall back to synthesis at MAX_STEPS
-
-## Known Issues / Notes
-- Ngrok free tier shows browser warning page — bypassed via ngrok-skip-browser-warning header
-- BM25 index loads from onepiece_data.json (single source of truth, not ChromaDB)
-- Reranker downloads from HuggingFace on first run (~90MB)
-- PowerShell syntax required for Windows 11 (not cmd)
-- JAVA_HOME must be set for Android builds: $env:JAVA_HOME = "L:\Program Files\Android Studio\jbr"
-- express-rate-limit wildcard route fixed: app.options('/{*path}', cors())
-- Ionic standalone components — IonicModule replaced with individual imports
-- provideAnimations() required in main.ts for page transitions on Android
+## Windows Notes
+- PowerShell required (not cmd)
+- JAVA_HOME: `$env:JAVA_HOME = "L:\Program Files\Android Studio\jbr"`
+- Android SDK: `C:\Users\admin\AppData\Local\Android\Sdk`
+- apksigner: `C:\Users\admin\AppData\Local\Android\Sdk\build-tools\36.1.0\apksigner.bat`
+- cloudflared: `C:\Program Files (x86)\cloudflared\cloudflared.exe`
