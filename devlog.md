@@ -171,3 +171,16 @@ Note: new signature required uninstall of old APK before installing new one.
 2. Create `onepiece-rag/.env` with `GROQ_API_KEY=your_key`
 3. Run `pip install -r requirements.txt` + `npm install` in each dir
 4. Rebuild the ChromaDB index with `python build_index.py`
+
+---
+
+### Switched back from Cloudflare Tunnel to ngrok
+
+**Why:** Ngrok free tier browser warning was already fixed via `ngrok-skip-browser-warning` header in ngrok.yml. Cloudflare quick tunnel changes URL on every restart requiring an APK rebuild each time. Ngrok fixed domain (`precisely-nearby-foal.ngrok-free.app`) never changes — no rebuilds needed.
+
+**Changes:**
+- `environment.prod.ts` — reverted to `https://precisely-nearby-foal.ngrok-free.app`
+- `start-all.ps1` — updated to start ngrok instead of cloudflared
+- APK rebuilt and signed with ngrok URL
+
+**Status:** App working end-to-end. Agent mode confirmed working on device (2 wiki searches, sources shown).
