@@ -12,6 +12,10 @@ const chatRoutes            = require('./routes/chat');
 
 const app = express();
 
+// Trust the first proxy (ngrok / reverse proxy) so express-rate-limit can
+// read X-Forwarded-For and identify clients correctly.
+app.set('trust proxy', 1);
+
 // ── Security headers ────────────────────────────────────────────────────────
 app.use(helmet({
   crossOriginResourcePolicy : { policy: "cross-origin" },
