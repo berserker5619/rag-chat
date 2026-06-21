@@ -1,25 +1,39 @@
-# One Piece AI
+# OtakuAI
 
-An AI assistant that answers questions about the One Piece universe using a RAG pipeline and a ReAct reasoning agent — delivered as an Android app.
+An AI assistant that answers questions across 6 anime universes using a RAG pipeline and a ReAct reasoning agent — delivered as an Android app.
 
 ---
 
 ## What it does
 
-**Chat mode** — ask any question about One Piece, get an answer grounded in wiki content.
+**Chat mode** — pick an anime universe (or search All), ask any question, get an answer grounded in wiki content.
 
-**Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen.
+**Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen. Best for cross-universe comparison questions.
 
 ```
-User: Who is stronger, Kaido or Shanks?
+User: If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?
 
-THOUGHT: I need to look up both characters before comparing.
-ACTION: lookup → Kaido
-OBSERVATION: Kaido is known as the "Strongest Creature"...
-ACTION: lookup → Shanks
-OBSERVATION: Shanks is one of the Four Emperors...
-FINAL ANSWER: Kaido edges out Shanks in raw power...
+THOUGHT: I need to look up each character's abilities and intelligence.
+ACTION: lookup → L
+OBSERVATION: L is the world's greatest detective...
+ACTION: lookup → Light Yagami
+OBSERVATION: Light has the Death Note and near-perfect planning...
+FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 ```
+
+---
+
+## Universes
+
+| Anime | Chunks | Wiki |
+|---|---|---|
+| One Piece | 67,328 | onepiece.fandom.com |
+| Naruto | 26,477 | naruto.fandom.com |
+| Bleach | 23,119 | bleach.fandom.com |
+| Attack on Titan | 12,134 | attackontitan.fandom.com |
+| Tokyo Ghoul | 6,537 | tokyoghoul.fandom.com |
+| Death Note | 4,455 | deathnote.fandom.com |
+| **Total** | **140,050** | |
 
 ---
 
@@ -29,12 +43,13 @@ FINAL ANSWER: Kaido edges out Shanks in raw power...
 |---|---|
 | LLM | Llama 3.3 70B via Groq API (free tier) |
 | Embeddings | nomic-embed-text via Ollama (local) |
-| Vector DB | ChromaDB — 67,000+ chunks from One Piece wiki |
-| Keyword search | BM25 (rank-bm25) |
+| Vector DB | ChromaDB — one collection per universe |
+| Keyword search | BM25 (rank-bm25) per universe |
 | Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 |
+| Retrieval | Hybrid: vector + BM25 → RRF → reranking |
 | Backend | FastAPI (Python) + Express BFF (Node.js) |
 | Frontend | Ionic Angular + Capacitor |
-| Tunnel | Cloudflare Tunnel |
+| Tunnel | ngrok fixed domain |
 
 ---
 
@@ -43,31 +58,31 @@ FINAL ANSWER: Kaido edges out Shanks in raw power...
 ```
 Android APK
     │ HTTPS
-Cloudflare Tunnel
+ngrok tunnel (fixed domain)
     │ :3000
-Express BFF          ← session management, validation, SSE streaming
+Express BFF          ← session, validation, SSE streaming, universe routing
     │ :8000
 FastAPI
     ├── Groq API     ← LLM (remote, free)
     ├── Ollama       ← embeddings (local)
-    └── ChromaDB     ← vector store (local)
+    └── ChromaDB ×6  ← one collection per universe
 ```
 
 The agent uses two generic tools:
-- `lookup(name)` — any named entity (character, ship, Devil Fruit, location…)
+- `lookup(name)` — any named entity (character, ability, arc, location…)
 - `search_wiki(query)` — general concepts, rankings, events
 
-Two tools cover the entire One Piece universe without needing a function for every entity type.
+When universe=all, results from all 6 collections are merged via RRF before ranking.
 
 ---
 
 ## Project Structure
 
 ```
-onepiece-rag/       FastAPI server, ReAct agent, RAG pipeline
+onepiece-rag/       FastAPI server, ReAct agent, RAG pipeline, scrapers
 onepiece-api/       Express BFF (session, queue, SSE)
 onepiece-app/       Ionic Angular app + Android project
-start-all.ps1       Start all services + Cloudflare tunnel
+start-all.ps1       Start all services + ngrok tunnel
 build-apk.ps1       Full APK build pipeline
 architecture.md     Detailed architecture docs
 devlog.md           Chronological dev log
@@ -83,6 +98,7 @@ devlog.md           Chronological dev log
 - Ollama (with `nomic-embed-text` pulled)
 - Groq API key (free at [console.groq.com](https://console.groq.com))
 - Android Studio (for APK builds)
+- ngrok account + fixed domain (for tunnel)
 
 ### 1. RAG server
 
@@ -93,11 +109,13 @@ pip install -r requirements.txt
 # Create .env with your Groq key
 echo "GROQ_API_KEY=your_key_here" > .env
 
-# Build the vector index (one-time, needs onepiece_data.json)
-python build_index.py
+# Scrape and index each universe (one-time)
+python scrape_wiki.py --anime onepiece
+python build_index_anime.py --anime onepiece
+# repeat for naruto, bleach, aot, tokyoghoul, deathnote
 
 # Start server
-python server.py
+uvicorn server:app --host 0.0.0.0 --port 8000
 ```
 
 ### 2. Express BFF
@@ -108,18 +126,13 @@ npm install
 npm start
 ```
 
-### 3. Expose publicly (optional)
-
-```bash
-cloudflared tunnel --url http://localhost:3000
-```
-
-Update `onepiece-app/src/environments/environment.prod.ts` with the tunnel URL, then rebuild the APK.
-
-### 4. Android APK
+### 3. Tunnel + APK
 
 ```powershell
-# Windows — sets JAVA_HOME automatically
+# Start everything (FastAPI + Express + ngrok)
+.\start-all.ps1
+
+# Build and sign APK
 .\build-apk.ps1
 ```
 
@@ -127,12 +140,16 @@ Update `onepiece-app/src/environments/environment.prod.ts` with the tunnel URL, 
 
 ## Data
 
-The knowledge base is built from the [One Piece Wiki](https://onepiece.fandom.com) XML export:
-- ~7,900 wiki pages
-- ~67,000 text chunks (~400 words each)
-- Hybrid retrieval: BM25 + vector search → RRF fusion → cross-encoder reranking
+Each universe is scraped from its Fandom wiki using `scrape_wiki.py` (MediaWiki API) and indexed into a separate ChromaDB collection via `build_index_anime.py`.
 
-The raw data files (`onepiece_data.json`, `onepiece_chroma_db/`) are not included in this repo due to size. Run `build_index.py` to regenerate from your own wiki export.
+Raw data files (`*_data.json`, `*_chroma_db/`) are gitignored due to size. Re-generate with:
+
+```bash
+python scrape_wiki.py --anime <name>
+python build_index_anime.py --anime <name>
+```
+
+Death Note uses `--chunk-size 200` (smaller wiki, finer chunks improve retrieval).
 
 ---
 
@@ -142,4 +159,4 @@ The raw data files (`onepiece_data.json`, `onepiece_chroma_db/`) are not include
 powershell -ExecutionPolicy Bypass -File .\start-all.ps1
 ```
 
-Kills old processes, starts all three services, launches the Cloudflare tunnel, and prints the public URL.
+Kills old processes on ports 8000/3000, starts FastAPI + Express + ngrok, prints the public URL.

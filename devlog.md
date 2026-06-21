@@ -184,3 +184,51 @@ Note: new signature required uninstall of old APK before installing new one.
 - APK rebuilt and signed with ngrok URL
 
 **Status:** App working end-to-end. Agent mode confirmed working on device (2 wiki searches, sources shown).
+
+---
+
+## 2026-06-21
+
+### Expanded to 6 anime universes (Naruto, Bleach, AOT, Tokyo Ghoul, Death Note)
+
+**New universes added:**
+- Naruto: 26,477 chunks (naruto.fandom.com)
+- Bleach: 23,119 chunks (bleach.fandom.com)
+- Attack on Titan: 12,134 chunks (attackontitan.fandom.com)
+- Tokyo Ghoul: 6,537 chunks (tokyoghoul.fandom.com)
+- Death Note: 4,455 chunks (deathnote.fandom.com, 200-word chunks for finer retrieval)
+
+**Total knowledge base: 140,050 chunks across 6 universes**
+
+**New files:**
+- `onepiece-rag/scrape_wiki.py` — MediaWiki scraper for any fandom wiki; `--chunk-size` flag added for per-anime tuning
+- `onepiece-rag/build_index_anime.py` — indexes any anime's chunk JSON into its own ChromaDB collection
+- `onepiece-rag/fix_failed.py` — re-embeds failed chunks (rechunks oversized ones to 200 words + recursive halving)
+- `onepiece-app/generate_icon.py` — generates neon torii gate app icon at 1024×1024 master + all Android mipmap sizes
+
+**config.py changes:**
+- `SUPPORTED_UNIVERSES` dict maps each anime key to chroma_dir, collection name, data file, display name
+- All six universes registered: onepiece, naruto, bleach, aot, tokyoghoul, deathnote
+
+**server.py changes:**
+- Loads all 6 ChromaDB collections + BM25 indexes at startup
+- `VALID_UNIVERSE` literal type updated to include tokyoghoul and deathnote
+- `_universe_display()` updated for all 6 universes
+- Per-universe hybrid retrieval (vector + BM25 + RRF + reranking), cross-universe RRF merge for universe=all
+
+**App (Angular) changes:**
+- `chat.service.ts` — Universe type extended; universe BehaviorSubject drives all requests
+- `home.page.ts` — 7 universe tabs (All + 6 anime), each with emoji and 3 chip questions; harder cross-universe agent mode chips for All tab
+- App icon: neon torii gate — vivid purple→pink gradient, white gate with cyan/pink glow, gold sparkle, manga speed lines
+
+**Bug fixes:**
+- **Universe filter silently dropped** — `universe` field was never forwarded from Express BFF → FastAPI on any route (`/chat`, `/chat/stream`, `/chat/agent/stream`). Every query defaulted to `all` regardless of selected tab. Fixed in `rag.js` and `chat.js`.
+- **Agent 404** — app called `/agent/stream` but Express mounted it at `/chat/agent/stream`. Fixed in `chat.service.ts`.
+- **Agent mode toast inverted** — toast fired before state updated. Fixed condition in `home.page.ts`.
+- **Stats endpoint 404** — app called `/stats` but correct path is `/health/stats`. Fixed.
+- **Death Note retrieval weak** — original scrape at 400-word chunks gave 3,640 chunks. Re-scraped with 200-word chunks → 4,455 chunks, finer retrieval. Previously failing questions (L's deduction, Near's plan) now answer correctly.
+
+**API test results (post-fix): 20/20 questions passed**
+- Easy: 6/6 | Medium: 6/6 | Hard: 6/6 | Cross-universe: 2/2
+
+**Status:** All 6 universes live. Universe tab selection correctly scopes retrieval. Agent mode works across all universes.
