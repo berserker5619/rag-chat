@@ -19,6 +19,10 @@ onepiece-rag/bleach_data.json
 onepiece-rag/bleach_chroma_db/
 onepiece-rag/aot_data.json
 onepiece-rag/aot_chroma_db/
+onepiece-rag/tokyoghoul_data.json
+onepiece-rag/tokyoghoul_chroma_db/
+onepiece-rag/deathnote_data.json
+onepiece-rag/deathnote_chroma_db/
 onepiece-rag/index_log.txt
 onepiece-rag/index_progress.json
 onepiece-rag/failed_chunks.json

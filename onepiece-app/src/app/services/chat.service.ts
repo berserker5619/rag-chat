@@ -47,7 +47,7 @@ export interface StatsResponse {
     timestamp: string;
 }
 
-export type Universe = 'all' | 'onepiece' | 'naruto' | 'bleach' | 'aot';
+export type Universe = 'all' | 'onepiece' | 'naruto' | 'bleach' | 'aot' | 'tokyoghoul' | 'deathnote';
 
 // ── Service ───────────────────────────────────────────────────────────────────
 

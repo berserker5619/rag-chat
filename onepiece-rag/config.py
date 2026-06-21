@@ -37,6 +37,18 @@ SUPPORTED_UNIVERSES = {
         "data_file"   : "aot_data.json",
         "display_name": "Attack on Titan",
     },
+    "tokyoghoul": {
+        "chroma_dir"  : "./tokyoghoul_chroma_db",
+        "collection"  : "tokyoghoul",
+        "data_file"   : "tokyoghoul_data.json",
+        "display_name": "Tokyo Ghoul",
+    },
+    "deathnote": {
+        "chroma_dir"  : "./deathnote_chroma_db",
+        "collection"  : "deathnote",
+        "data_file"   : "deathnote_data.json",
+        "display_name": "Death Note",
+    },
 }
 
 DEFAULT_UNIVERSE = "all"

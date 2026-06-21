@@ -22,9 +22,11 @@ import requests
 # ── Wiki registry ────────────────────────────────────────────────────────────
 
 WIKIS = {
-    "naruto": "https://naruto.fandom.com",
-    "bleach": "https://bleach.fandom.com",
-    "aot"   : "https://attackontitan.fandom.com",
+    "naruto"     : "https://naruto.fandom.com",
+    "bleach"     : "https://bleach.fandom.com",
+    "aot"        : "https://attackontitan.fandom.com",
+    "tokyoghoul" : "https://tokyoghoul.fandom.com",
+    "deathnote"  : "https://deathnote.fandom.com",
 }
 
 # ── Tuning ───────────────────────────────────────────────────────────────────

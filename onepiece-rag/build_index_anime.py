@@ -22,7 +22,7 @@ from threading import Lock
 import ollama
 import chromadb
 
-from config import EMBEDDING_MODEL
+from config import EMBEDDING_MODEL, SUPPORTED_UNIVERSES
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -256,7 +256,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Index anime chunks into ChromaDB")
     parser.add_argument(
         "--anime",
-        choices=["naruto", "bleach", "aot"],
+        choices=list(SUPPORTED_UNIVERSES.keys()),
         required=True,
         help="Which anime to index",
     )

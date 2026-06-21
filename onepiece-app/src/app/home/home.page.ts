@@ -70,6 +70,14 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       key: 'aot', label: 'AOT', emoji: '⚡',
       chips: ['Who is the Attack Titan?', 'Explain the Rumbling', 'What are the Nine Titans?']
     },
+    {
+      key: 'tokyoghoul', label: 'Tokyo Ghoul', emoji: '👁️',
+      chips: ['What is a Kagune?', 'Who is Ken Kaneki?', 'Explain the CCG vs Ghouls']
+    },
+    {
+      key: 'deathnote', label: 'Death Note', emoji: '📓',
+      chips: ['How does the Death Note work?', 'Who is L?', 'Explain the Shinigami rules']
+    },
   ];
 
   get activeUniverse(): UniverseOption {
@@ -127,7 +135,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       const welcome: Message = {
         id       : 'welcome',
         role     : 'assistant',
-        content  : '👋 Welcome to OtakuAI!\n\nI have knowledge from One Piece, Naruto, Bleach, and Attack on Titan wikis.\n\nSelect an anime above to focus your search, or keep it on All to search across everything.\n\nTip: Tap ⚡ to enable Agent Mode — the AI searches multiple sources and shows its reasoning.',
+        content  : '👋 Welcome to OtakuAI!\n\nI have knowledge from One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, and Death Note wikis.\n\nSelect an anime above to focus your search, or keep it on All to search across everything.\n\nTip: Tap ⚡ to enable Agent Mode — the AI searches multiple sources and shows its reasoning.',
         sources  : [],
         timestamp: new Date()
       };

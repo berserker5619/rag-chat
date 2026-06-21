@@ -42,7 +42,7 @@ RATE_LIMIT_REQUESTS = 10
 RATE_LIMIT_WINDOW   = 60
 MAX_WORKERS         = 2
 
-VALID_UNIVERSE = Literal["all", "onepiece", "naruto", "bleach", "aot"]
+VALID_UNIVERSE = Literal["all", "onepiece", "naruto", "bleach", "aot", "tokyoghoul", "deathnote"]
 
 # ── Logger ────────────────────────────────────────────────────────────────────
 
