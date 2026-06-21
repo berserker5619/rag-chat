@@ -41,18 +41,29 @@
 }
 
 ion-content {
-  --background: #111111;
+  --background: #0a0a12;
 }
 
 ion-toolbar {
-  --background: #1a1a1a;
-  --color     : #f0f0f0;
+  --background: #12121e;
+  --color     : #e8e8ff;
 }
 
 ion-header {
-  box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+  box-shadow: 0 2px 16px rgba(0,0,0,0.8);
 }
 
 ion-footer {
-  box-shadow: 0 -2px 8px rgba(0,0,0,0.5);
+  box-shadow: 0 -2px 16px rgba(0,0,0,0.8);
+}
+
+ion-button {
+  --color: #5a5a8a;
+}
+
+.stats-alert .alert-message {
+  white-space: pre-line;
+  font-size  : 13px;
+  line-height: 1.8;
+  color      : #333;
 }

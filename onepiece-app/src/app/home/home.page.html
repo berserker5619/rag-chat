@@ -1,41 +1,42 @@
 <ion-header class="ion-no-border">
-  <ion-toolbar color="dark">
+  <ion-toolbar class="app-toolbar">
 
     <ion-title>
-      <span class="title-text">🏴‍☠️ One Piece AI</span>
+      <div class="title-wrap">
+        <span class="title-logo">⚔️</span>
+        <span class="title-text">OtakuAI</span>
+        <span class="title-badge">BETA</span>
+      </div>
     </ion-title>
 
     <ion-buttons slot="end">
-
-      <!-- Agent mode toggle -->
       <ion-button (click)="toggleAgentMode()" fill="clear" class="agent-toggle">
         <ion-icon
           [name]="agentMode ? 'flash' : 'flash-outline'"
-          [color]="agentMode ? 'warning' : 'light'">
+          [class.neon-active]="agentMode">
         </ion-icon>
       </ion-button>
-
       <ion-button (click)="showStats()" fill="clear">
-        <ion-icon name="stats-chart-outline" color="light"></ion-icon>
+        <ion-icon name="stats-chart-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
       <ion-button (click)="toggleSources()" fill="clear">
         <ion-icon
           [name]="showSources ? 'bookmark' : 'bookmark-outline'"
-          color="light">
+          class="toolbar-icon">
         </ion-icon>
       </ion-button>
       <ion-button (click)="clearChat()" fill="clear">
-        <ion-icon name="trash-outline" color="light"></ion-icon>
+        <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
-
     </ion-buttons>
 
   </ion-toolbar>
 
   <!-- Agent mode bar -->
   <div class="agent-bar" *ngIf="agentMode">
-    <ion-icon name="flash" color="warning"></ion-icon>
-    <span>Agent Mode — AI searches wiki before answering</span>
+    <span class="agent-bar-dot"></span>
+    <ion-icon name="flash"></ion-icon>
+    <span>Agent Mode — AI searches before answering</span>
   </div>
 
 </ion-header>
@@ -43,6 +44,18 @@
 <ion-content class="chat-content" [scrollEvents]="false">
 
   <div class="message-list" #messageList>
+
+    <!-- Empty state -->
+    <div class="empty-state" *ngIf="messages.length === 0">
+      <div class="empty-icon">⚔️</div>
+      <h2 class="empty-title">OtakuAI</h2>
+      <p class="empty-sub">Ask anything about your favourite anime & manga</p>
+      <div class="empty-chips">
+        <span class="chip">Who is the strongest Yonko?</span>
+        <span class="chip">Explain Nen from HxH</span>
+        <span class="chip">Goku vs Naruto</span>
+      </div>
+    </div>
 
     <ng-container *ngFor="let msg of messages; trackBy: trackByMessage">
 
@@ -59,21 +72,21 @@
       <!-- Assistant message -->
       <div *ngIf="msg.role === 'assistant'" class="message-row assistant-row">
 
-        <div class="avatar">
-          <span>{{ msg.agentMode ? '⚡' : '🏴‍☠️' }}</span>
+        <div class="avatar" [class.agent-avatar]="msg.agentMode">
+          <span>{{ msg.agentMode ? '⚡' : '🤖' }}</span>
         </div>
 
-        <div class="message assistant-message" [class.streaming]="msg.streaming">
+        <div class="message assistant-message" [class.streaming]="msg.streaming" [class.agent-message]="msg.agentMode">
 
-          <!-- Thinking indicator (no steps yet) -->
+          <!-- Thinking indicator -->
           <div *ngIf="msg.streaming && !msg.content && !msg.agentSteps?.length" class="thinking">
             <span></span><span></span><span></span>
           </div>
 
-          <!-- Agent steps (live or completed) -->
+          <!-- Agent steps -->
           <div *ngIf="msg.agentMode && msg.agentSteps?.length" class="agent-steps">
 
-            <!-- Live steps while streaming -->
+            <!-- Live steps -->
             <ng-container *ngIf="msg.streaming">
               <div *ngFor="let step of msg.agentSteps" class="step-live">
                 <span *ngIf="step.type === 'thought'" class="step-thought">
@@ -95,7 +108,7 @@
               </div>
             </ng-container>
 
-            <!-- Collapsed summary after completion -->
+            <!-- Collapsed summary -->
             <ng-container *ngIf="!msg.streaming">
               <div class="steps-summary" (click)="toggleSteps(msg.id)">
                 <ion-icon name="search-outline"></ion-icon>
@@ -106,7 +119,6 @@
                 </ion-icon>
               </div>
 
-              <!-- Expanded step details — actions + observations only, thoughts filtered out -->
               <div class="steps-expanded" *ngIf="isStepsExpanded(msg.id)">
                 <ng-container *ngFor="let step of msg.agentSteps">
                   <div class="step-item" *ngIf="step.type === 'action'">
@@ -127,15 +139,13 @@
 
           </div>
 
-          <!-- Answer content -->
+          <!-- Answer -->
           <p *ngIf="msg.content" class="message-text" [class.agent-answer]="msg.agentMode">
             {{ msg.content }}
           </p>
 
           <!-- Sources -->
-          <div
-            *ngIf="showSources && msg.sources?.length && !msg.streaming"
-            class="sources">
+          <div *ngIf="showSources && msg.sources?.length && !msg.streaming" class="sources">
             <ion-icon name="library-outline"></ion-icon>
             <span *ngFor="let s of msg.sources" class="source-chip">{{ s }}</span>
           </div>
@@ -167,7 +177,7 @@
       <ion-textarea
         #inputField
         [(ngModel)]="question"
-        [placeholder]="agentMode ? 'Ask a complex question...' : 'Ask about One Piece...'"
+        [placeholder]="agentMode ? 'Ask a complex question...' : 'Ask anything anime & manga...'"
         [rows]="1"
         [autoGrow]="true"
         [maxlength]="500"
@@ -180,9 +190,9 @@
         (click)="send()"
         [disabled]="!question.trim() || loading"
         fill="solid"
-        [color]="agentMode ? 'warning' : 'warning'"
         shape="round"
-        class="send-button">
+        class="send-button"
+        [class.agent-send]="agentMode">
         <ion-icon
           [name]="loading ? 'hourglass-outline' : 'send'"
           slot="icon-only">

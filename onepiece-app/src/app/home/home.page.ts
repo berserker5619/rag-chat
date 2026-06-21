@@ -179,14 +179,10 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     this.chatService.stats().subscribe({
       next: async (stats) => {
         const alert = await this.alertCtrl.create({
-          header : '📊 Stats',
-          message: `
-            Chunks: ${stats.rag?.total_chunks?.toLocaleString()}<br>
-            Model: ${stats.rag?.chat_model}<br>
-            Cache hit rate: ${stats.cache?.hitRate}<br>
-            Active sessions: ${stats.session?.activeSessions}
-          `,
-          buttons: ['Close']
+          header   : '📊 Stats',
+          message  : `Chunks: ${stats.rag?.total_chunks?.toLocaleString()}\nModel: ${stats.rag?.chat_model}\nCache hit rate: ${stats.cache?.hitRate}\nActive sessions: ${stats.session?.activeSessions}`,
+          cssClass : 'stats-alert',
+          buttons  : ['Close']
         });
         await alert.present();
       },
