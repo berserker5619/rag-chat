@@ -1,13 +1,9 @@
 """
-Phase 3: ReAct system prompt for the One Piece agent.
-
-The prompt teaches the LLM:
-  - What format to follow exactly
-  - What tools are available
-  - When to stop and give a final answer
+ReAct system prompt for the OtakuAI agent — universe-aware.
 """
 
 from tools import TOOLS
+from config import SUPPORTED_UNIVERSES
 
 
 def build_tools_block() -> str:
@@ -18,18 +14,27 @@ def build_tools_block() -> str:
     return "\n".join(lines)
 
 
-SYSTEM_PROMPT = f"""You are a research assistant for the One Piece manga and anime series.
+def _subject(universe: str) -> str:
+    if universe == "all":
+        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan)"
+    cfg = SUPPORTED_UNIVERSES.get(universe)
+    return cfg["display_name"] if cfg else universe
+
+
+def build_system_prompt(universe: str = "all") -> str:
+    subject = _subject(universe)
+    return f"""You are a research assistant for {subject}.
 You answer questions by searching the wiki with tools. You NEVER use your own memory.
 
 TOOLS AVAILABLE:
 {build_tools_block()}
 
 TOOL SELECTION GUIDE:
-- lookup      → use for ANY specific named thing: characters, ships, locations, organizations,
-                Devil Fruits, swords, arcs, races, techniques — anything with a proper name.
-                Examples: Shanks, Thousand Sunny, Raftel, Straw Hat Pirates, Gomu Gomu no Mi, Wano
+- lookup      → use for ANY specific named thing: characters, locations, organizations,
+                powers/abilities, weapons, arcs, races, techniques — anything with a proper name.
+                Examples: Shanks, Naruto Uzumaki, Survey Corps, Bankai, Gomu Gomu no Mi, Wano
 - search_wiki → use for general concepts, rankings, events, or questions without a single named subject.
-                Examples: "Yonko power ranking", "how Haki works", "strongest pirates in the New World"
+                Examples: "Yonko power ranking", "how Haki works", "strongest characters", "Titan types"
 
 STRICT RULES:
 1. You MUST call at least one tool before writing FINAL_ANSWER. No exceptions.
@@ -62,7 +67,6 @@ Start your response with THOUGHT:"""
 
 
 def _history_block(history: list[dict]) -> str:
-    """Format the last 3 conversation turns into a compact context block."""
     if not history:
         return ""
     pairs = []
@@ -78,14 +82,10 @@ def _history_block(history: list[dict]) -> str:
     return f"PREVIOUS CONVERSATION:\n{turns}\n"
 
 
-def build_agent_prompt(question: str, steps: list[dict], history: list[dict] = None) -> str:
-    """
-    Build the full prompt from the question, agent steps, and conversation history.
-
-    Uses a compact history format to keep context short:
-    only the last observation is shown in full; earlier steps are summarised.
-    """
-    parts = [SYSTEM_PROMPT, ""]
+def build_agent_prompt(question: str, steps: list[dict],
+                       history: list[dict] = None,
+                       universe: str = "all") -> str:
+    parts = [build_system_prompt(universe), ""]
 
     conv = _history_block(history or [])
     if conv:
@@ -96,26 +96,22 @@ def build_agent_prompt(question: str, steps: list[dict], history: list[dict] = N
     if not steps:
         return "\n".join(parts)
 
-    # ── Compact summary of all completed steps ──────────────────────────────
     completed = [s for s in steps if s.get("observation")]
     if completed:
         parts.append("RESEARCH SO FAR:")
         for i, s in enumerate(completed, 1):
-            action = s.get("action", "search")
-            inp    = s.get("input", "")
-            obs    = s.get("observation", "")
-            # Truncate old observations to 150 chars to save tokens
+            action    = s.get("action", "search")
+            inp       = s.get("input", "")
+            obs       = s.get("observation", "")
             short_obs = obs[:150].replace("\n", " ") + ("..." if len(obs) > 150 else "")
             parts.append(f"  Step {i}: {action}({inp}) → {short_obs}")
         parts.append("")
 
-    # ── Show the last observation in full so the LLM can reason from it ────
     last = completed[-1] if completed else None
     if last:
         parts.append(f"LAST OBSERVATION (full):\n{last.get('observation', '')}")
         parts.append("")
 
-    # Tell the LLM when it has enough to answer
     real_searches = [s for s in completed if not s.get("observation", "").startswith("System:")]
     if len(real_searches) >= 2:
         parts.append("You have searched multiple sources. If you have enough to answer the question, write FINAL_ANSWER now.")
@@ -126,8 +122,10 @@ def build_agent_prompt(question: str, steps: list[dict], history: list[dict] = N
     return "\n".join(parts)
 
 
-def build_synthesis_prompt(question: str, steps: list[dict], history: list[dict] = None) -> str:
-    """Prompt used when MAX_STEPS is reached — strips ReAct format, asks for direct synthesis."""
+def build_synthesis_prompt(question: str, steps: list[dict],
+                           history: list[dict] = None,
+                           universe: str = "all") -> str:
+    subject = _subject(universe)
     observations = [
         f"From {s['action']}({s['input']}):\n{s['observation']}"
         for s in steps
@@ -138,9 +136,9 @@ def build_synthesis_prompt(question: str, steps: list[dict], history: list[dict]
     conv = _history_block(history or [])
     history_section = f"\n{conv}" if conv else ""
 
-    return f"""You are an expert on the One Piece manga and anime series.
+    return f"""You are an expert on {subject}.
 Answer the question using ONLY the wiki excerpts below.
-Be direct and specific. If the question asks for a ranking or comparison, give one based on the evidence (bounties, feats, titles, statements from other characters).
+Be direct and specific. If the question asks for a ranking or comparison, give one based on the evidence.
 Do not say "it is difficult to say" — make a call based on the available evidence.
 {history_section}
 Question: {question}

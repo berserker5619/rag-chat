@@ -32,6 +32,18 @@
 
   </ion-toolbar>
 
+  <!-- Universe selector -->
+  <div class="universe-bar">
+    <div
+      *ngFor="let opt of universeOptions"
+      class="universe-chip"
+      [class.universe-active]="selectedUniverse === opt.key"
+      (click)="setUniverse(opt.key)">
+      <span class="universe-emoji">{{ opt.emoji }}</span>
+      <span class="universe-label">{{ opt.label }}</span>
+    </div>
+  </div>
+
   <!-- Agent mode bar -->
   <div class="agent-bar" *ngIf="agentMode">
     <span class="agent-bar-dot"></span>
@@ -47,13 +59,16 @@
 
     <!-- Empty state -->
     <div class="empty-state" *ngIf="messages.length === 0">
-      <div class="empty-icon">⚔️</div>
+      <div class="empty-icon">{{ activeUniverse.emoji }}</div>
       <h2 class="empty-title">OtakuAI</h2>
-      <p class="empty-sub">Ask anything about your favourite anime & manga</p>
+      <p class="empty-sub">Ask anything about {{ activeUniverse.label === 'All' ? 'anime & manga' : activeUniverse.label }}</p>
       <div class="empty-chips">
-        <span class="chip">Who is the strongest Yonko?</span>
-        <span class="chip">Explain Nen from HxH</span>
-        <span class="chip">Goku vs Naruto</span>
+        <span
+          *ngFor="let chip of activeUniverse.chips"
+          class="chip"
+          (click)="askChip(chip)">
+          {{ chip }}
+        </span>
       </div>
     </div>
 

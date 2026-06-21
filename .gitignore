@@ -10,12 +10,20 @@ venv/
 *.jks
 ngrok.yml
 
-# RAG data (large files — regenerate with build_index.py)
+# RAG data (large files — regenerate with scrape_wiki.py + build_index_anime.py)
 onepiece-rag/onepiece_data.json
 onepiece-rag/onepiece_chroma_db/
+onepiece-rag/naruto_data.json
+onepiece-rag/naruto_chroma_db/
+onepiece-rag/bleach_data.json
+onepiece-rag/bleach_chroma_db/
+onepiece-rag/aot_data.json
+onepiece-rag/aot_chroma_db/
 onepiece-rag/index_log.txt
 onepiece-rag/index_progress.json
 onepiece-rag/failed_chunks.json
+onepiece-rag/*_failed_chunks.json
+onepiece-rag/*_scrape_progress.json
 
 # Node
 node_modules/

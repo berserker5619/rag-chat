@@ -17,7 +17,14 @@ import {
   chevronDownOutline, chevronUpOutline,
   searchOutline, bulbOutline, checkmarkCircleOutline
 } from 'ionicons/icons';
-import { ChatService, Message } from '../services/chat.service';
+import { ChatService, Message, Universe } from '../services/chat.service';
+
+interface UniverseOption {
+  key    : Universe;
+  label  : string;
+  emoji  : string;
+  chips  : string[];
+}
 
 @Component({
   selector   : 'app-home',
@@ -25,8 +32,7 @@ import { ChatService, Message } from '../services/chat.service';
   styleUrls  : ['home.page.scss'],
   standalone : true,
   imports    : [
-    CommonModule,
-    FormsModule,
+    CommonModule, FormsModule,
     IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
     IonContent, IonFooter, IonTextarea,
   ]
@@ -36,11 +42,39 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('messageList') messageList!: ElementRef;
   @ViewChild('inputField')  inputField!: ElementRef;
 
-  messages    : Message[] = [];
-  loading     : boolean   = false;
-  question    : string    = '';
-  showSources : boolean   = true;
-  agentMode   : boolean   = false;
+  messages         : Message[] = [];
+  loading          : boolean   = false;
+  question         : string    = '';
+  showSources      : boolean   = true;
+  agentMode        : boolean   = false;
+  selectedUniverse : Universe  = 'all';
+
+  readonly universeOptions: UniverseOption[] = [
+    {
+      key: 'all', label: 'All', emoji: '🌐',
+      chips: ['Who is the strongest Yonko?', 'Naruto vs Luffy — who wins?', 'Explain the Rumbling']
+    },
+    {
+      key: 'onepiece', label: 'One Piece', emoji: '🏴‍☠️',
+      chips: ['Who is Rocks D. Xebec?', 'What is the Will of D?', 'Compare Zoro and Sanji']
+    },
+    {
+      key: 'naruto', label: 'Naruto', emoji: '🍥',
+      chips: ['Who is Madara Uchiha?', 'Explain the Tailed Beasts', 'What is the Akatsuki?']
+    },
+    {
+      key: 'bleach', label: 'Bleach', emoji: '⚔️',
+      chips: ['What is Bankai?', 'Who are the Espada?', 'Explain Hollowfication']
+    },
+    {
+      key: 'aot', label: 'AOT', emoji: '⚡',
+      chips: ['Who is the Attack Titan?', 'Explain the Rumbling', 'What are the Nine Titans?']
+    },
+  ];
+
+  get activeUniverse(): UniverseOption {
+    return this.universeOptions.find(u => u.key === this.selectedUniverse)!;
+  }
 
   private subs         : Subscription[] = [];
   private shouldScroll : boolean        = false;
@@ -69,6 +103,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       }),
       this.chatService.loading$.subscribe(l => this.loading = l),
       this.chatService.agentMode$.subscribe(a => this.agentMode = a),
+      this.chatService.universe$.subscribe(u => this.selectedUniverse = u),
       this.chatService.error$.subscribe(e => {
         if (e) this.showToast(e, 'danger');
       })
@@ -92,12 +127,23 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       const welcome: Message = {
         id       : 'welcome',
         role     : 'assistant',
-        content  : '🏴‍☠️ Welcome to the One Piece Expert AI!\n\nI have knowledge from 7,955 wiki pages. Ask me anything about the One Piece universe!\n\nTip: Tap ⚡ to enable Agent Mode — the AI will search multiple sources and show its reasoning.\n\nTry asking:\n• Who is Rocks D. Xebec?\n• What is the Will of D?\n• Compare Zoro and Sanji fighting styles',
+        content  : '👋 Welcome to OtakuAI!\n\nI have knowledge from One Piece, Naruto, Bleach, and Attack on Titan wikis.\n\nSelect an anime above to focus your search, or keep it on All to search across everything.\n\nTip: Tap ⚡ to enable Agent Mode — the AI searches multiple sources and shows its reasoning.',
         sources  : [],
         timestamp: new Date()
       };
       (this.chatService as any)['messagesSubject'].next([welcome]);
     }
+  }
+
+  setUniverse(universe: Universe) {
+    this.chatService.setUniverse(universe);
+    const opt = this.universeOptions.find(u => u.key === universe);
+    this.showToast(`Searching: ${opt?.label || universe}`, 'medium');
+  }
+
+  askChip(chip: string) {
+    this.question = chip;
+    this.send();
   }
 
   async send() {
@@ -129,7 +175,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     );
   }
 
-  // ── Agent step expand/collapse ──────────────────────────────────────────
+  // ── Agent step expand/collapse ─────────────────────────────────────────────
 
   toggleSteps(msgId: string) {
     if (this.expandedSteps.has(msgId)) {
@@ -178,11 +224,15 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   async showStats() {
     this.chatService.stats().subscribe({
       next: async (stats) => {
+        const perUniverse = stats.rag?.per_universe || {};
+        const breakdown = Object.entries(perUniverse)
+          .map(([k, v]: any) => `${v.name}: ${v.chunks?.toLocaleString()}`)
+          .join('\n');
         const alert = await this.alertCtrl.create({
-          header   : '📊 Stats',
-          message  : `Chunks: ${stats.rag?.total_chunks?.toLocaleString()}\nModel: ${stats.rag?.chat_model}\nCache hit rate: ${stats.cache?.hitRate}\nActive sessions: ${stats.session?.activeSessions}`,
-          cssClass : 'stats-alert',
-          buttons  : ['Close']
+          header  : '📊 Stats',
+          message : `Total chunks: ${stats.rag?.total_chunks?.toLocaleString()}\nModel: ${stats.rag?.chat_model}\n\n${breakdown}`,
+          cssClass: 'stats-alert',
+          buttons : ['Close']
         });
         await alert.present();
       },

@@ -3,7 +3,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, BehaviorSubject } from 'rxjs';
 import { environment } from '../../environments/environment';
 
-// ── Interfaces ─────────────────────────────────────────────────────────────
+// ── Interfaces ────────────────────────────────────────────────────────────────
 
 export interface AgentStep {
     type    : 'thought' | 'action' | 'observation' | 'final_answer' | 'error';
@@ -27,7 +27,6 @@ export interface Message {
 
 export interface ChatResponse {
     requestId: string;
-    sessionId: string;
     answer   : string;
     sources  : string[];
     cached   : boolean;
@@ -41,47 +40,43 @@ export interface StreamChunk {
     message ?: string;
 }
 
-export interface HealthResponse {
-    status   : string;
-    service  : string;
-    timestamp: string;
-}
-
 export interface StatsResponse {
     rag      : any;
     cache    : any;
-    queue    : any;
     session  : any;
     timestamp: string;
 }
 
-// ── Service ────────────────────────────────────────────────────────────────
+export type Universe = 'all' | 'onepiece' | 'naruto' | 'bleach' | 'aot';
 
-@Injectable({
-    providedIn: 'root'
-})
+// ── Service ───────────────────────────────────────────────────────────────────
+
+@Injectable({ providedIn: 'root' })
 export class ChatService {
     private apiUrl    = environment.apiUrl;
     private sessionId = '';
 
-    // ── State ───────────────────────────────────────────────────────────────
+    // ── State ─────────────────────────────────────────────────────────────────
     private messagesSubject  = new BehaviorSubject<Message[]>([]);
     private loadingSubject   = new BehaviorSubject<boolean>(false);
     private errorSubject     = new BehaviorSubject<string>('');
     private agentModeSubject = new BehaviorSubject<boolean>(false);
+    private universeSubject  = new BehaviorSubject<Universe>('all');
 
     messages$  = this.messagesSubject.asObservable();
     loading$   = this.loadingSubject.asObservable();
     error$     = this.errorSubject.asObservable();
     agentMode$ = this.agentModeSubject.asObservable();
+    universe$  = this.universeSubject.asObservable();
 
     get isAgentMode(): boolean { return this.agentModeSubject.value; }
+    get currentUniverse(): Universe { return this.universeSubject.value; }
 
     constructor(private http: HttpClient) {
         this.loadSession();
     }
 
-    // ── Session management ──────────────────────────────────────────────────
+    // ── Session management ────────────────────────────────────────────────────
 
     private loadSession() {
         this.sessionId = localStorage.getItem('sessionId') || '';
@@ -102,13 +97,17 @@ export class ChatService {
         return new HttpHeaders(headers);
     }
 
-    // ── Agent mode ──────────────────────────────────────────────────────────
+    // ── Universe ──────────────────────────────────────────────────────────────
+
+    setUniverse(universe: Universe) {
+        this.universeSubject.next(universe);
+    }
 
     toggleAgentMode() {
         this.agentModeSubject.next(!this.agentModeSubject.value);
     }
 
-    // ── Message helpers ─────────────────────────────────────────────────────
+    // ── Message helpers ───────────────────────────────────────────────────────
 
     private generateId(): string {
         return Math.random().toString(36).substring(2, 9);
@@ -127,7 +126,7 @@ export class ChatService {
         this.messagesSubject.next(updated);
     }
 
-    // ── Send message ────────────────────────────────────────────────────────
+    // ── Send message ──────────────────────────────────────────────────────────
 
     async sendMessage(question: string): Promise<void> {
         if (!question.trim()) return;
@@ -136,20 +135,12 @@ export class ChatService {
         this.loadingSubject.next(true);
 
         this.addMessage({
-            id       : this.generateId(),
-            role     : 'user',
-            content  : question,
-            sources  : [],
-            timestamp: new Date()
+            id: this.generateId(), role: 'user',
+            content: question, sources: [], timestamp: new Date()
         });
-
         this.addMessage({
-            id       : this.generateId(),
-            role     : 'assistant',
-            content  : '',
-            sources  : [],
-            timestamp: new Date(),
-            streaming: true
+            id: this.generateId(), role: 'assistant',
+            content: '', sources: [], timestamp: new Date(), streaming: true
         });
 
         try {
@@ -162,7 +153,7 @@ export class ChatService {
         }
     }
 
-    // ── Send agent message ──────────────────────────────────────────────────
+    // ── Send agent message ────────────────────────────────────────────────────
 
     async sendAgentMessage(question: string): Promise<void> {
         if (!question.trim()) return;
@@ -171,22 +162,13 @@ export class ChatService {
         this.loadingSubject.next(true);
 
         this.addMessage({
-            id       : this.generateId(),
-            role     : 'user',
-            content  : question,
-            sources  : [],
-            timestamp: new Date()
+            id: this.generateId(), role: 'user',
+            content: question, sources: [], timestamp: new Date()
         });
-
         this.addMessage({
-            id        : this.generateId(),
-            role      : 'assistant',
-            content   : '',
-            sources   : [],
-            timestamp : new Date(),
-            streaming : true,
-            agentMode : true,
-            agentSteps: []
+            id: this.generateId(), role: 'assistant',
+            content: '', sources: [], timestamp: new Date(),
+            streaming: true, agentMode: true, agentSteps: []
         });
 
         try {
@@ -199,9 +181,10 @@ export class ChatService {
         }
     }
 
-    // ── Stream chat response ────────────────────────────────────────────────
+    // ── Stream chat response ──────────────────────────────────────────────────
 
     private streamResponse(question: string): Promise<void> {
+        const universe = this.universeSubject.value;
         return new Promise((resolve, reject) => {
             fetch(`${this.apiUrl}/chat/stream`, {
                 method : 'POST',
@@ -210,7 +193,7 @@ export class ChatService {
                     'ngrok-skip-browser-warning': 'true',
                     ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
                 },
-                body: JSON.stringify({ question })
+                body: JSON.stringify({ question, universe })
             })
             .then(response => {
                 const sid = response.headers.get('x-session-id');
@@ -236,7 +219,7 @@ export class ChatService {
                             try {
                                 const data: StreamChunk = JSON.parse(line.slice(6));
                                 if (data.type === 'sources' && data.sources) sources = data.sources;
-                                if (data.type === 'token'   && data.token)   {
+                                if (data.type === 'token' && data.token) {
                                     content += data.token;
                                     this.updateLastMessage({ content, sources, streaming: true });
                                 }
@@ -244,7 +227,9 @@ export class ChatService {
                                     this.updateLastMessage({ content, sources, streaming: false });
                                     resolve(); return;
                                 }
-                                if (data.type === 'error') { reject(new Error(data.message || 'Stream error')); return; }
+                                if (data.type === 'error') {
+                                    reject(new Error(data.message || 'Stream error')); return;
+                                }
                             } catch { }
                         }
                         return read();
@@ -256,18 +241,19 @@ export class ChatService {
         });
     }
 
-    // ── Stream agent response ───────────────────────────────────────────────
+    // ── Stream agent response ─────────────────────────────────────────────────
 
     private agentStreamResponse(question: string): Promise<void> {
+        const universe = this.universeSubject.value;
         return new Promise((resolve, reject) => {
-            fetch(`${this.apiUrl}/chat/agent/stream`, {
+            fetch(`${this.apiUrl}/agent/stream`, {
                 method : 'POST',
                 headers: {
                     'Content-Type'              : 'application/json',
                     'ngrok-skip-browser-warning': 'true',
                     ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
                 },
-                body: JSON.stringify({ question })
+                body: JSON.stringify({ question, universe })
             })
             .then(response => {
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -293,9 +279,9 @@ export class ChatService {
                                 if (step.type === 'final_answer') {
                                     steps.push(step);
                                     this.updateLastMessage({
-                                        content   : step.content || '',
-                                        sources   : step.sources || [],
-                                        streaming : false,
+                                        content: step.content || '',
+                                        sources: step.sources || [],
+                                        streaming: false,
                                         agentSteps: [...steps]
                                     });
                                     resolve(); return;
@@ -303,8 +289,8 @@ export class ChatService {
 
                                 if (step.type === 'error') {
                                     this.updateLastMessage({
-                                        content   : step.content || 'Agent error',
-                                        streaming : false,
+                                        content: step.content || 'Agent error',
+                                        streaming: false,
                                         agentSteps: [...steps]
                                     });
                                     resolve(); return;
@@ -324,14 +310,14 @@ export class ChatService {
         });
     }
 
-    // ── Health / Stats / Session ────────────────────────────────────────────
+    // ── Health / Stats / Session ──────────────────────────────────────────────
 
-    health(): Observable<HealthResponse> {
-        return this.http.get<HealthResponse>(`${this.apiUrl}/health`, { headers: this.getHeaders() });
+    health(): Observable<any> {
+        return this.http.get<any>(`${this.apiUrl}/health`, { headers: this.getHeaders() });
     }
 
     stats(): Observable<StatsResponse> {
-        return this.http.get<StatsResponse>(`${this.apiUrl}/health/stats`, { headers: this.getHeaders() });
+        return this.http.get<StatsResponse>(`${this.apiUrl}/stats`, { headers: this.getHeaders() });
     }
 
     clearSession(): Observable<any> {

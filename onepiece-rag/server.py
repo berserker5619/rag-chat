@@ -10,7 +10,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
-from typing import List
+from typing import List, Optional, Literal
 
 import ollama
 import chromadb
@@ -24,96 +24,103 @@ from pydantic import BaseModel, Field, validator
 
 from config import (
     EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
-    CHROMA_DIR, COLLECTION_NAME, TOP_K
+    TOP_K, SUPPORTED_UNIVERSES
 )
 
 groq_client = Groq(api_key=GROQ_API_KEY)
 from tools import init_tools
 from agent import run_agent
 
-# ─── Constants ─────────────────────────────────────────────────────────────
+# ── Constants ─────────────────────────────────────────────────────────────────
 
-DATA_FILE           = "onepiece_data.json"
 MAX_QUESTION_LENGTH = 500
 MIN_QUESTION_LENGTH = 2
 MAX_HISTORY_LENGTH  = 10
 REQUEST_TIMEOUT     = 120
-AGENT_TIMEOUT       = 600  # agent makes multiple LLM + retrieval calls
+AGENT_TIMEOUT       = 600
 RATE_LIMIT_REQUESTS = 10
 RATE_LIMIT_WINDOW   = 60
 MAX_WORKERS         = 2
 
-# ─── Logger ────────────────────────────────────────────────────────────────
+VALID_UNIVERSE = Literal["all", "onepiece", "naruto", "bleach", "aot"]
+
+# ── Logger ────────────────────────────────────────────────────────────────────
 
 logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
+    level   = logging.INFO,
+    format  = '%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
+    datefmt = '%Y-%m-%d %H:%M:%S'
 )
-log = logging.getLogger("rag-server")
+log = logging.getLogger("otakuai-server")
 
-# ─── Global state ──────────────────────────────────────────────────────────
+# ── Global state ──────────────────────────────────────────────────────────────
 
-collection   = None
-bm25_index   = None
-bm25_docs    = []
-bm25_ids     = []
-bm25_sources = []
+universes: dict[str, dict] = {}   # key → {collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, display_name}
 reranker     = None
 executor     = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 rate_limiter = defaultdict(list)
 
-# ─── BM25 tokenizer ────────────────────────────────────────────────────────
+# ── BM25 tokenizer ────────────────────────────────────────────────────────────
 
-def tokenize(text: str):
+def tokenize(text: str) -> list:
     return re.findall(r'\w+', text.lower())
 
-# ─── Lifespan ──────────────────────────────────────────────────────────────
+# ── Lifespan ──────────────────────────────────────────────────────────────────
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, reranker
+    global reranker
 
-    log.info("=" * 55)
-    log.info("One Piece RAG API - Starting")
+    log.info("=" * 60)
+    log.info("OtakuAI RAG API — Starting")
     log.info(f"Chat model  : {CHAT_MODEL}")
     log.info(f"Embed model : {EMBEDDING_MODEL}")
-    log.info(f"Data file   : {DATA_FILE}")
-    log.info(f"ChromaDB    : {CHROMA_DIR}")
-    log.info(f"Top K       : {TOP_K}")
-    log.info("=" * 55)
+    log.info(f"Universes   : {list(SUPPORTED_UNIVERSES.keys())}")
+    log.info("=" * 60)
 
-    # ── Load ChromaDB ───────────────────────────────────────────────────────
-    try:
-        client     = chromadb.PersistentClient(path=CHROMA_DIR)
-        collection = client.get_collection(name=COLLECTION_NAME)
-        count      = collection.count()
-        if count == 0:
-            raise Exception("Collection is empty!")
-        log.info(f"ChromaDB loaded: {count} chunks")
-    except Exception as e:
-        log.error(f"ChromaDB startup failed: {e}")
-        raise
+    # ── Load each universe ───────────────────────────────────────────────────
+    for anime_key, cfg in SUPPORTED_UNIVERSES.items():
+        is_required = (anime_key == "onepiece")
+        try:
+            client     = chromadb.PersistentClient(path=cfg["chroma_dir"])
+            collection = client.get_collection(name=cfg["collection"])
+            count      = collection.count()
+            if count == 0:
+                raise Exception("Collection is empty!")
 
-    # ── Load BM25 from single source of truth ───────────────────────────────
-    try:
-        log.info(f"Loading BM25 from {DATA_FILE}...")
-        with open(DATA_FILE, 'r', encoding='utf-8') as f:
-            all_chunks = json.load(f)
+            data_file = cfg["data_file"]
+            log.info(f"[{anime_key}] Loading BM25 from {data_file}...")
+            with open(data_file, 'r', encoding='utf-8') as f:
+                chunks = json.load(f)
 
-        bm25_docs    = [c['text']   for c in all_chunks]
-        bm25_ids     = [c['id']     for c in all_chunks]
-        bm25_sources = [c['source'] for c in all_chunks]
+            docs    = [c['text']   for c in chunks]
+            ids     = [c['id']     for c in chunks]
+            sources = [c['source'] for c in chunks]
 
-        log.info(f"Tokenizing {len(bm25_docs)} documents...")
-        corpus     = [tokenize(doc) for doc in bm25_docs]
-        bm25_index = BM25Okapi(corpus)
-        log.info(f"BM25 index built: {len(bm25_docs)} documents")
-    except Exception as e:
-        log.error(f"BM25 startup failed: {e}")
-        raise
+            corpus     = [tokenize(d) for d in docs]
+            bm25_index = BM25Okapi(corpus)
 
-    # ── Verify Ollama ───────────────────────────────────────────────────────
+            universes[anime_key] = {
+                "collection"  : collection,
+                "bm25_index"  : bm25_index,
+                "bm25_docs"   : docs,
+                "bm25_ids"    : ids,
+                "bm25_sources": sources,
+                "display_name": cfg["display_name"],
+                "chunk_count" : count,
+            }
+            log.info(f"[{anime_key}] Loaded — {count} vectors, {len(docs)} BM25 docs")
+
+        except Exception as e:
+            if is_required:
+                log.error(f"[{anime_key}] REQUIRED — startup failed: {e}")
+                raise
+            else:
+                log.warning(f"[{anime_key}] Skipped (not ready): {e}")
+
+    log.info(f"Universes loaded: {list(universes.keys())}")
+
+    # ── Verify Ollama ────────────────────────────────────────────────────────
     try:
         ollama.embeddings(model=EMBEDDING_MODEL, prompt="startup check")
         log.info(f"Ollama ready: {EMBEDDING_MODEL}")
@@ -121,19 +128,20 @@ async def lifespan(app: FastAPI):
         log.error(f"Ollama not running: {e}")
         raise
 
-    # ── Load reranker ───────────────────────────────────────────────────────
+    # ── Load reranker ────────────────────────────────────────────────────────
     try:
-        log.info("Loading reranker model...")
+        log.info("Loading reranker...")
         reranker = CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')
         log.info("Reranker loaded")
     except Exception as e:
-        log.error(f"Reranker failed to load: {e}")
+        log.error(f"Reranker failed: {e}")
         raise
 
-    # ── Init agent tools ────────────────────────────────────────────────────
-    init_tools(_retrieve, _lookup)
-    log.info("Agent tools initialized")
-
+    # ── Init agent tools (universe-dispatch closures set per request) ────────
+    init_tools(
+        lambda q: _retrieve(q, "all"),
+        lambda n: _lookup(n, "all"),
+    )
     log.info("Server ready")
 
     yield
@@ -142,11 +150,11 @@ async def lifespan(app: FastAPI):
     executor.shutdown(wait=False)
     log.info("Shutdown complete")
 
-# ─── App ───────────────────────────────────────────────────────────────────
+# ── App ───────────────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title    = "One Piece RAG API",
-    version  = "2.0.0",
+    title    = "OtakuAI RAG API",
+    version  = "3.0.0",
     lifespan = lifespan
 )
 
@@ -158,49 +166,38 @@ app.add_middleware(
     allow_headers     = ["*"],
 )
 
-# ─── Rate limiter ──────────────────────────────────────────────────────────
+# ── Rate limiter ──────────────────────────────────────────────────────────────
 
 def check_rate_limit(ip: str) -> bool:
     now              = time.time()
-    rate_limiter[ip] = [t for t in rate_limiter[ip]
-                        if now - t < RATE_LIMIT_WINDOW]
+    rate_limiter[ip] = [t for t in rate_limiter[ip] if now - t < RATE_LIMIT_WINDOW]
     if len(rate_limiter[ip]) >= RATE_LIMIT_REQUESTS:
         return False
     rate_limiter[ip].append(now)
     return True
 
-# ─── Input sanitization ────────────────────────────────────────────────────
+# ── Input sanitization ────────────────────────────────────────────────────────
 
 def sanitize(text: str) -> str:
-    dangerous = [
-        "ignore previous instructions",
-        "ignore all instructions",
-        "forget everything",
-        "act as",
-        "jailbreak",
-    ]
+    dangerous = ["ignore previous instructions", "ignore all instructions",
+                 "forget everything", "act as", "jailbreak"]
     lower = text.lower()
     for phrase in dangerous:
         if phrase in lower:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid input detected"
-            )
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Invalid input detected")
     return text.strip()
 
-# ─── Models ────────────────────────────────────────────────────────────────
+# ── Pydantic models ───────────────────────────────────────────────────────────
 
 class Message(BaseModel):
     role   : str = Field(..., pattern="^(user|assistant)$")
     content: str = Field(..., min_length=1, max_length=2000)
 
 class ChatRequest(BaseModel):
-    question: str = Field(
-        ...,
-        min_length=MIN_QUESTION_LENGTH,
-        max_length=MAX_QUESTION_LENGTH
-    )
-    history: List[Message] = Field(default=[])
+    question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
+    history : List[Message] = Field(default=[])
+    universe: Optional[VALID_UNIVERSE] = Field(default="all")
 
     @validator('history')
     def limit_history(cls, v):
@@ -211,6 +208,21 @@ class ChatRequest(BaseModel):
         if not v.strip():
             raise ValueError("Question cannot be empty")
         return v.strip()
+
+class AgentRequest(BaseModel):
+    question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
+    history : List[Message] = Field(default=[])
+    universe: Optional[VALID_UNIVERSE] = Field(default="all")
+
+    @validator('history')
+    def limit_history(cls, v):
+        return v[-MAX_HISTORY_LENGTH:] if len(v) > MAX_HISTORY_LENGTH else v
+
+    @validator('question')
+    def question_not_empty(cls, v):
+        if not v.strip():
+            raise ValueError("Question cannot be empty")
+        return sanitize(v.strip())
 
 class ChatResponse(BaseModel):
     request_id: str
@@ -227,110 +239,76 @@ class HealthResponse(BaseModel):
     embed_model: str
     timestamp  : str
 
-# ─── Hybrid retrieval + Reranking ──────────────────────────────────────────
+# ── Per-universe hybrid retrieval ─────────────────────────────────────────────
 
-def _retrieve(question: str):
+def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
     candidates = TOP_K * 3
+    collection   = ud["collection"]
+    bm25_index   = ud["bm25_index"]
+    bm25_docs    = ud["bm25_docs"]
+    bm25_ids     = ud["bm25_ids"]
+    bm25_sources = ud["bm25_sources"]
 
-    # ── Vector search ───────────────────────────────────────────────────────
-    response = ollama.embeddings(
-        model=EMBEDDING_MODEL,
-        prompt=question
-    )
-    vector_results = collection.query(
+    response = ollama.embeddings(model=EMBEDDING_MODEL, prompt=question)
+    vr       = collection.query(
         query_embeddings=[response['embedding']],
         n_results=candidates,
         include=['documents', 'metadatas', 'distances']
     )
-    vector_docs    = vector_results['documents'][0]
-    vector_sources = [m['source'] for m in vector_results['metadatas'][0]]
-    vector_ids     = vector_results['ids'][0]
+    vector_docs    = vr['documents'][0]
+    vector_sources = [m['source'] for m in vr['metadatas'][0]]
+    vector_ids     = vr['ids'][0]
 
-    # ── BM25 search ─────────────────────────────────────────────────────────
-    tokenized   = tokenize(question)
-    bm25_scores = bm25_index.get_scores(tokenized)
+    bm25_sc  = bm25_index.get_scores(tokenize(question))
+    top_bm25 = sorted(range(len(bm25_sc)), key=lambda i: bm25_sc[i], reverse=True)[:candidates]
+    b_docs    = [bm25_docs[i]    for i in top_bm25]
+    b_sources = [bm25_sources[i] for i in top_bm25]
+    b_ids     = [str(bm25_ids[i]) for i in top_bm25]
 
-    top_bm25 = sorted(
-        range(len(bm25_scores)),
-        key=lambda i: bm25_scores[i],
-        reverse=True
-    )[:candidates]
+    rrf     = {}
+    id2doc  = {}
+    id2src  = {}
 
-    bm25_top_docs    = [bm25_docs[i]        for i in top_bm25]
-    bm25_top_sources = [bm25_sources[i]     for i in top_bm25]
-    bm25_top_ids     = [str(bm25_ids[i])    for i in top_bm25]
+    for rank, (doc_id, doc, src) in enumerate(zip(vector_ids, vector_docs, vector_sources)):
+        rrf[doc_id]    = rrf.get(doc_id, 0) + 1 / (rank + 60)
+        id2doc[doc_id] = doc
+        id2src[doc_id] = src
 
-    # ── Reciprocal Rank Fusion ──────────────────────────────────────────────
-    rrf_scores = {}
+    for rank, (doc_id, doc, src) in enumerate(zip(b_ids, b_docs, b_sources)):
+        rrf[doc_id]    = rrf.get(doc_id, 0) + 1 / (rank + 60)
+        if doc_id not in id2doc:
+            id2doc[doc_id] = doc
+            id2src[doc_id] = src
 
-    for rank, doc_id in enumerate(vector_ids):
-        rrf_scores[doc_id] = rrf_scores.get(doc_id, 0) + 1 / (rank + 60)
+    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K]
+    final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
+    final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
-    for rank, doc_id in enumerate(bm25_top_ids):
-        rrf_scores[doc_id] = rrf_scores.get(doc_id, 0) + 1 / (rank + 60)
-
-    sorted_ids = sorted(
-        rrf_scores, key=rrf_scores.get, reverse=True
-    )[:TOP_K]
-
-    # ── Build lookup ────────────────────────────────────────────────────────
-    id_to_doc    = {}
-    id_to_source = {}
-
-    for i, doc_id in enumerate(vector_ids):
-        id_to_doc[doc_id]    = vector_docs[i]
-        id_to_source[doc_id] = vector_sources[i]
-
-    for i, doc_id in enumerate(bm25_top_ids):
-        if doc_id not in id_to_doc:
-            id_to_doc[doc_id]    = bm25_top_docs[i]
-            id_to_source[doc_id] = bm25_top_sources[i]
-
-    final_chunks  = [id_to_doc[i]    for i in sorted_ids if i in id_to_doc]
-    final_sources = [id_to_source[i] for i in sorted_ids if i in id_to_source]
-
-    # ── Rerank ──────────────────────────────────────────────────────────────
     if reranker and final_chunks:
-        pairs  = [[question, chunk] for chunk in final_chunks]
+        pairs  = [[question, c] for c in final_chunks]
         scores = reranker.predict(pairs)
-
-        ranked = sorted(
-            zip(scores, final_chunks, final_sources),
-            key=lambda x: x[0],
-            reverse=True
-        )[:TOP_K]
-
+        ranked = sorted(zip(scores, final_chunks, final_sources),
+                        key=lambda x: x[0], reverse=True)[:TOP_K]
         final_chunks  = [r[1] for r in ranked]
         final_sources = [r[2] for r in ranked]
-
-        log.info(
-            f"Hybrid: {len(vector_docs)} vector + "
-            f"{len(bm25_top_docs)} BM25 → reranked → {len(final_chunks)} final"
-        )
-    else:
-        log.info(
-            f"Hybrid: {len(vector_docs)} vector + "
-            f"{len(bm25_top_docs)} BM25 → {len(final_chunks)} final"
-        )
 
     return final_chunks, final_sources
 
 
-def _lookup(name: str):
-    """
-    Two-query retrieval for named entities.
-    Runs a bare-name search and an enriched search, merges all candidates,
-    then reranks once — better coverage at minimal extra latency.
-    """
-    candidates = TOP_K * 3
+def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
+    candidates     = TOP_K * 3
     query_enriched = f"{name} history background role significance abilities"
+    collection     = ud["collection"]
+    bm25_index     = ud["bm25_index"]
+    bm25_docs      = ud["bm25_docs"]
+    bm25_ids       = ud["bm25_ids"]
+    bm25_sources   = ud["bm25_sources"]
 
-    id_to_doc    = {}
-    id_to_source = {}
-    rrf_scores   = {}
+    rrf    = {}
+    id2doc = {}
+    id2src = {}
 
-    for q_rank_offset, query in enumerate([name, query_enriched]):
-        # ── Vector search ───────────────────────────────────────────────────
+    for query in [name, query_enriched]:
         emb = ollama.embeddings(model=EMBEDDING_MODEL, prompt=query)['embedding']
         vr  = collection.query(
             query_embeddings=[emb],
@@ -340,59 +318,122 @@ def _lookup(name: str):
         for rank, (doc_id, doc, meta) in enumerate(
             zip(vr['ids'][0], vr['documents'][0], vr['metadatas'][0])
         ):
-            id_to_doc[doc_id]    = doc
-            id_to_source[doc_id] = meta['source']
-            rrf_scores[doc_id]   = rrf_scores.get(doc_id, 0) + 1 / (rank + 60)
+            rrf[doc_id]    = rrf.get(doc_id, 0) + 1 / (rank + 60)
+            id2doc[doc_id] = doc
+            id2src[doc_id] = meta['source']
 
-        # ── BM25 search ─────────────────────────────────────────────────────
         bm25_sc  = bm25_index.get_scores(tokenize(query))
         top_bm25 = sorted(range(len(bm25_sc)), key=lambda i: bm25_sc[i], reverse=True)[:candidates]
         for rank, i in enumerate(top_bm25):
             doc_id = str(bm25_ids[i])
-            if doc_id not in id_to_doc:
-                id_to_doc[doc_id]    = bm25_docs[i]
-                id_to_source[doc_id] = bm25_sources[i]
-            rrf_scores[doc_id] = rrf_scores.get(doc_id, 0) + 1 / (rank + 60)
+            rrf[doc_id] = rrf.get(doc_id, 0) + 1 / (rank + 60)
+            if doc_id not in id2doc:
+                id2doc[doc_id] = bm25_docs[i]
+                id2src[doc_id] = bm25_sources[i]
 
-    # ── Single rerank pass over merged candidates ───────────────────────────
-    sorted_ids    = sorted(rrf_scores, key=rrf_scores.get, reverse=True)[:TOP_K * 2]
-    final_chunks  = [id_to_doc[i]    for i in sorted_ids if i in id_to_doc]
-    final_sources = [id_to_source[i] for i in sorted_ids if i in id_to_source]
+    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K * 2]
+    final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
+    final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
     if reranker and final_chunks:
-        pairs  = [[name, chunk] for chunk in final_chunks]
+        pairs  = [[name, c] for c in final_chunks]
         scores = reranker.predict(pairs)
-        ranked = sorted(
-            zip(scores, final_chunks, final_sources),
-            key=lambda x: x[0], reverse=True
-        )[:TOP_K]
+        ranked = sorted(zip(scores, final_chunks, final_sources),
+                        key=lambda x: x[0], reverse=True)[:TOP_K]
         final_chunks  = [r[1] for r in ranked]
         final_sources = [r[2] for r in ranked]
 
-    log.info(f"Lookup '{name}': 2 queries → {len(final_chunks)} reranked chunks")
     return final_chunks, final_sources
 
 
-# ─── Build prompt ──────────────────────────────────────────────────────────
+def _merge_rrf(results_per_anime: list[tuple[str, list, list]]) -> tuple[list, list]:
+    """Merge (anime_key, chunks, sources) from multiple universes using RRF."""
+    rrf    = {}
+    id2doc = {}
+    id2src = {}
 
-def build_prompt(question, chunks, sources, history):
+    for anime_key, chunks, sources in results_per_anime:
+        for rank, (chunk, src) in enumerate(zip(chunks, sources)):
+            doc_id = f"{anime_key}::{rank}"
+            rrf[doc_id]    = rrf.get(doc_id, 0) + 1 / (rank + 60)
+            id2doc[doc_id] = chunk
+            id2src[doc_id] = src
+
+    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K]
+    final_chunks  = [id2doc[i] for i in sorted_ids]
+    final_sources = [id2src[i] for i in sorted_ids]
+    return final_chunks, final_sources
+
+
+def _retrieve(question: str, universe: str = "all") -> tuple[list, list]:
+    if universe != "all":
+        ud = universes.get(universe)
+        if not ud:
+            raise ValueError(f"Universe '{universe}' not loaded")
+        chunks, sources = _retrieve_one(question, ud)
+        log.info(f"Retrieve [{universe}]: {len(chunks)} chunks")
+        return chunks, sources
+
+    results = []
+    for anime_key, ud in universes.items():
+        try:
+            c, s = _retrieve_one(question, ud)
+            results.append((anime_key, c, s))
+        except Exception as e:
+            log.warning(f"Retrieve failed for {anime_key}: {e}")
+
+    chunks, sources = _merge_rrf(results)
+    log.info(f"Retrieve [all]: {len(universes)} universes → {len(chunks)} chunks")
+    return chunks, sources
+
+
+def _lookup(name: str, universe: str = "all") -> tuple[list, list]:
+    if universe != "all":
+        ud = universes.get(universe)
+        if not ud:
+            raise ValueError(f"Universe '{universe}' not loaded")
+        chunks, sources = _lookup_one(name, ud)
+        log.info(f"Lookup '{name}' [{universe}]: {len(chunks)} chunks")
+        return chunks, sources
+
+    results = []
+    for anime_key, ud in universes.items():
+        try:
+            c, s = _lookup_one(name, ud)
+            results.append((anime_key, c, s))
+        except Exception as e:
+            log.warning(f"Lookup failed for {anime_key}: {e}")
+
+    chunks, sources = _merge_rrf(results)
+    log.info(f"Lookup '{name}' [all]: {len(universes)} universes → {len(chunks)} chunks")
+    return chunks, sources
+
+
+# ── Build chat prompt ─────────────────────────────────────────────────────────
+
+def _universe_display(universe: str) -> str:
+    if universe == "all":
+        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan)"
+    cfg = SUPPORTED_UNIVERSES.get(universe)
+    return cfg["display_name"] if cfg else universe
+
+def build_prompt(question: str, chunks: list, sources: list,
+                 history: list, universe: str = "all") -> str:
+    subject = _universe_display(universe)
     context = '\n\n'.join([
-        f"[Source: {source}]\n{chunk}"
-        for chunk, source in zip(chunks, sources)
+        f"[Source: {src}]\n{chunk}"
+        for chunk, src in zip(chunks, sources)
     ])
 
     history_text = ""
     if history:
         history_text = "\nConversation so far:\n"
-        history_text += "\n".join([
-            f"{m.role}: {m.content}"
-            for m in history[-3:]
-        ])
+        history_text += "\n".join([f"{m.role}: {m.content}" for m in history[-3:]])
         history_text += "\n"
 
-    return f"""You are an expert on the One Piece manga and anime series.
+    return f"""You are an expert on {subject}.
 Answer questions based ONLY on the context provided below.
-If the answer is not explicitly stated but can be clearly inferred from the context, provide the inferred answer and explain your reasoning.
+If the answer is not explicitly stated but can be clearly inferred from the context, provide the inferred answer.
 Only say "I don't have enough information" if the context contains absolutely no relevant information.
 Be detailed and accurate. Use character names, arc names, and specific details.
 {history_text}
@@ -403,9 +444,9 @@ Question: {question}
 
 Answer:"""
 
-# ─── Blocking generators ───────────────────────────────────────────────────
+# ── Blocking generators ───────────────────────────────────────────────────────
 
-def _generate(prompt: str):
+def _generate(prompt: str) -> dict:
     response = groq_client.chat.completions.create(
         model=CHAT_MODEL,
         messages=[{"role": "user", "content": prompt}],
@@ -425,7 +466,7 @@ def _generate_stream(prompt: str):
         stream=True,
     )
 
-# ─── Middleware ────────────────────────────────────────────────────────────
+# ── Middleware ────────────────────────────────────────────────────────────────
 
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
@@ -438,23 +479,26 @@ async def log_requests(request: Request, call_next):
     response.headers["X-Request-ID"] = request_id
     return response
 
-# ─── Routes ────────────────────────────────────────────────────────────────
+# ── Routes ────────────────────────────────────────────────────────────────────
 
 @app.get("/")
 def root():
     return {
-        "name"   : "One Piece RAG API",
-        "version": "2.0.0",
-        "search" : "hybrid (vector + BM25 + reranking)",
-        "status" : "running"
+        "name"             : "OtakuAI RAG API",
+        "version"          : "3.0.0",
+        "search"           : "hybrid (vector + BM25 + reranking)",
+        "universes_loaded" : list(universes.keys()),
+        "status"           : "running"
     }
 
 @app.get("/health", response_model=HealthResponse)
 def health():
+    total_chunks = sum(ud["chunk_count"] for ud in universes.values())
+    total_bm25   = sum(len(ud["bm25_docs"]) for ud in universes.values())
     return HealthResponse(
         status     = "ok",
-        chunks     = collection.count(),
-        bm25_docs  = len(bm25_docs),
+        chunks     = total_chunks,
+        bm25_docs  = total_bm25,
         chat_model = CHAT_MODEL,
         embed_model= EMBEDDING_MODEL,
         timestamp  = datetime.now().isoformat()
@@ -463,33 +507,26 @@ def health():
 @app.get("/health/deep")
 async def health_deep():
     results = {
-        "status"    : "ok",
-        "chromadb"  : "unknown",
-        "bm25"      : "unknown",
-        "reranker"  : "unknown",
-        "ollama"    : "unknown",
-        "timestamp" : datetime.now().isoformat()
+        "status"           : "ok",
+        "universes_loaded" : list(universes.keys()),
+        "reranker"         : "ok" if reranker else "not loaded",
+        "ollama"           : "unknown",
+        "timestamp"        : datetime.now().isoformat(),
     }
 
-    try:
-        count               = collection.count()
-        results["chromadb"] = f"ok - {count} chunks"
-    except Exception as e:
-        results["chromadb"] = f"error: {e}"
-        results["status"]   = "degraded"
-
-    results["bm25"]     = f"ok - {len(bm25_docs)} documents"
-    results["reranker"] = "ok" if reranker else "not loaded"
+    for anime_key, ud in universes.items():
+        try:
+            count = ud["collection"].count()
+            results[f"chromadb_{anime_key}"] = f"ok - {count} chunks"
+        except Exception as e:
+            results[f"chromadb_{anime_key}"] = f"error: {e}"
+            results["status"] = "degraded"
 
     try:
         loop = asyncio.get_event_loop()
         await asyncio.wait_for(
-            loop.run_in_executor(
-                executor,
-                lambda: ollama.embeddings(
-                    model=EMBEDDING_MODEL, prompt="health"
-                )
-            ),
+            loop.run_in_executor(executor,
+                lambda: ollama.embeddings(model=EMBEDDING_MODEL, prompt="health")),
             timeout=10
         )
         results["ollama"] = "ok"
@@ -501,125 +538,106 @@ async def health_deep():
 
 @app.get("/stats")
 def stats():
+    total_chunks = sum(ud["chunk_count"] for ud in universes.values())
+    per_universe = {k: {"chunks": ud["chunk_count"], "name": ud["display_name"]}
+                    for k, ud in universes.items()}
     return {
-        "total_chunks": collection.count(),
-        "bm25_docs"   : len(bm25_docs),
-        "search_type" : "hybrid (vector + BM25 + RRF + reranking)",
-        "reranker"    : "cross-encoder/ms-marco-MiniLM-L-6-v2",
-        "chat_model"  : CHAT_MODEL,
-        "embed_model" : EMBEDDING_MODEL,
-        "top_k"       : TOP_K,
-        "collection"  : COLLECTION_NAME,
-        "timestamp"   : datetime.now().isoformat()
+        "rag": {
+            "total_chunks" : total_chunks,
+            "per_universe" : per_universe,
+            "search_type"  : "hybrid (vector + BM25 + RRF + reranking)",
+            "chat_model"   : CHAT_MODEL,
+            "embed_model"  : EMBEDDING_MODEL,
+            "top_k"        : TOP_K,
+        },
+        "cache"  : {"hitRate": "N/A"},
+        "session": {"activeSessions": 1},
     }
 
-# ─── Simple chat ───────────────────────────────────────────────────────────
+# ── Simple chat ───────────────────────────────────────────────────────────────
 
 @app.post("/chat", response_model=ChatResponse)
 async def chat(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
     if not check_rate_limit(req.client.host):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded"
-        )
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="Rate limit exceeded")
 
     question = sanitize(request.question)
-    log.info(f"[{request_id}] Chat: {question[:80]}")
+    universe = request.universe or "all"
+    log.info(f"[{request_id}] Chat [{universe}]: {question[:80]}")
 
     loop = asyncio.get_event_loop()
-
     try:
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve(question)),
+            loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
             timeout=REQUEST_TIMEOUT
         )
-
-        prompt   = build_prompt(question, chunks, sources, request.history)
+        prompt   = build_prompt(question, chunks, sources, request.history, universe)
         response = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _generate(prompt)),
             timeout=REQUEST_TIMEOUT
         )
-
         answer         = response['response']
         unique_sources = list(dict.fromkeys(sources))[:3]
-
         log.info(f"[{request_id}] Done - {len(answer)} chars")
-
         return ChatResponse(
             request_id = request_id,
             answer     = answer,
             sources    = unique_sources,
             timestamp  = datetime.now().isoformat()
         )
-
     except asyncio.TimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Request timed out"
-        )
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                            detail="Request timed out")
     except HTTPException:
         raise
     except Exception as e:
         log.error(f"[{request_id}] Error: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Internal server error"
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail="Internal server error")
 
-# ─── Streaming chat ────────────────────────────────────────────────────────
+# ── Streaming chat ────────────────────────────────────────────────────────────
 
 @app.post("/chat/stream")
 async def chat_stream(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
     if not check_rate_limit(req.client.host):
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Rate limit exceeded"
-        )
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="Rate limit exceeded")
 
     question = sanitize(request.question)
-    log.info(f"[{request_id}] Stream: {question[:80]}")
+    universe = request.universe or "all"
+    log.info(f"[{request_id}] Stream [{universe}]: {question[:80]}")
 
     loop = asyncio.get_event_loop()
-
     try:
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve(question)),
+            loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
             timeout=30
         )
     except asyncio.TimeoutError:
-        raise HTTPException(
-            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="Retrieval timed out"
-        )
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                            detail="Retrieval timed out")
 
-    prompt         = build_prompt(question, chunks, sources, request.history)
+    prompt         = build_prompt(question, chunks, sources, request.history, universe)
     unique_sources = list(dict.fromkeys(sources))[:3]
 
     async def generate():
         try:
             yield f"data: {json.dumps({'type': 'sources', 'sources': unique_sources})}\n\n"
-
-            stream = await loop.run_in_executor(
-                executor,
-                lambda: _generate_stream(prompt)
-            )
-
+            stream = await loop.run_in_executor(executor, lambda: _generate_stream(prompt))
             for chunk in stream:
                 token = chunk.choices[0].delta.content or ""
                 done  = chunk.choices[0].finish_reason is not None
-
                 if token:
                     yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
-
                 if done:
                     yield f"data: {json.dumps({'type': 'done'})}\n\n"
                     log.info(f"[{request_id}] Stream complete")
                     break
-
         except Exception as e:
             log.error(f"[{request_id}] Stream error: {e}")
             yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed'})}\n\n"
@@ -627,50 +645,36 @@ async def chat_stream(request: ChatRequest, req: Request):
     return StreamingResponse(
         generate(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control"    : "no-cache",
-            "X-Accel-Buffering": "no",
-            "X-Request-ID"     : request_id
-        }
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                 "X-Request-ID": request_id}
     )
 
-# ─── Agent ─────────────────────────────────────────────────────────────────
-
-class AgentRequest(BaseModel):
-    question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
-    history: List[Message] = Field(default=[])
-
-    @validator('history')
-    def limit_history(cls, v):
-        return v[-MAX_HISTORY_LENGTH:] if len(v) > MAX_HISTORY_LENGTH else v
-
-    @validator('question')
-    def question_not_empty(cls, v):
-        if not v.strip():
-            raise ValueError("Question cannot be empty")
-        return sanitize(v.strip())
-
+# ── Agent ─────────────────────────────────────────────────────────────────────
 
 @app.post("/agent")
 async def agent_chat(request: AgentRequest, req: Request):
-    """Run the ReAct agent and return all steps + final answer."""
     if not check_rate_limit(req.client.host):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="Rate limit exceeded")
 
     request_id = str(uuid.uuid4())[:8]
-    log.info(f"[{request_id}] Agent: {request.question[:80]}")
+    universe   = request.universe or "all"
+    log.info(f"[{request_id}] Agent [{universe}]: {request.question[:80]}")
 
     loop = asyncio.get_event_loop()
-
     try:
-        steps        = []
         final_answer = None
 
         def _run():
             nonlocal final_answer
-            collected = []
-            history = [{"role": m.role, "content": m.content} for m in request.history]
-            for step in run_agent(request.question, history):
+            history      = [{"role": m.role, "content": m.content} for m in request.history]
+            retrieve_fn  = lambda q: _retrieve(q, universe)
+            lookup_fn    = lambda n: _lookup(n, universe)
+            collected    = []
+            for step in run_agent(request.question, history,
+                                  universe=universe,
+                                  retrieve_fn=retrieve_fn,
+                                  lookup_fn=lookup_fn):
                 collected.append(step)
                 if step["type"] == "final_answer":
                     final_answer = step
@@ -684,6 +688,7 @@ async def agent_chat(request: AgentRequest, req: Request):
         return {
             "request_id": request_id,
             "question"  : request.question,
+            "universe"  : universe,
             "steps"     : all_steps,
             "answer"    : final_answer["content"] if final_answer else "No answer produced",
             "sources"   : final_answer["sources"] if final_answer else [],
@@ -691,20 +696,23 @@ async def agent_chat(request: AgentRequest, req: Request):
         }
 
     except asyncio.TimeoutError:
-        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=f"Agent timed out after {AGENT_TIMEOUT}s")
+        raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                            detail=f"Agent timed out after {AGENT_TIMEOUT}s")
     except Exception as e:
         log.error(f"[{request_id}] Agent error: {e}")
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Agent error")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail="Agent error")
 
 
 @app.post("/agent/stream")
 async def agent_stream(request: AgentRequest, req: Request):
-    """Stream agent reasoning steps live as SSE."""
     if not check_rate_limit(req.client.host):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="Rate limit exceeded")
 
     request_id = str(uuid.uuid4())[:8]
-    log.info(f"[{request_id}] Agent stream: {request.question[:80]}")
+    universe   = request.universe or "all"
+    log.info(f"[{request_id}] Agent stream [{universe}]: {request.question[:80]}")
 
     loop = asyncio.get_event_loop()
 
@@ -713,10 +721,15 @@ async def agent_stream(request: AgentRequest, req: Request):
         q = queue.Queue()
 
         def _run():
-            history = [{"role": m.role, "content": m.content} for m in request.history]
-            for step in run_agent(request.question, history):
+            history     = [{"role": m.role, "content": m.content} for m in request.history]
+            retrieve_fn = lambda qu: _retrieve(qu, universe)
+            lookup_fn   = lambda n:  _lookup(n, universe)
+            for step in run_agent(request.question, history,
+                                  universe=universe,
+                                  retrieve_fn=retrieve_fn,
+                                  lookup_fn=lookup_fn):
                 q.put(step)
-            q.put(None)  # sentinel
+            q.put(None)
 
         loop.run_in_executor(executor, _run)
 
@@ -732,7 +745,6 @@ async def agent_stream(request: AgentRequest, req: Request):
 
             if step is None:
                 break
-
             yield f"data: {json.dumps(step)}\n\n"
 
         log.info(f"[{request_id}] Agent stream complete")
@@ -740,24 +752,18 @@ async def agent_stream(request: AgentRequest, req: Request):
     return StreamingResponse(
         generate(),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control"    : "no-cache",
-            "X-Accel-Buffering": "no",
-            "X-Request-ID"     : request_id,
-        }
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                 "X-Request-ID": request_id}
     )
 
-
-# ─── Debug ─────────────────────────────────────────────────────────────────
+# ── Debug ─────────────────────────────────────────────────────────────────────
 
 @app.post("/debug/retrieve")
 async def debug_retrieve(request: ChatRequest):
-    loop = asyncio.get_event_loop()
+    universe = request.universe or "all"
+    loop     = asyncio.get_event_loop()
     chunks, sources = await loop.run_in_executor(
-        executor, lambda: _retrieve(request.question)
+        executor, lambda: _retrieve(request.question, universe)
     )
-    return {
-        "question": request.question,
-        "chunks"  : chunks,
-        "sources" : sources
-    }
+    return {"question": request.question, "universe": universe,
+            "chunks": chunks, "sources": sources}

@@ -66,6 +66,47 @@ $user-grad-to  : #ff0080;
   50%       { filter: drop-shadow(0 0 10px $neon-blue); }
 }
 
+// ── Universe selector ────────────────────────────────────────────────────────
+
+.universe-bar {
+  display         : flex;
+  gap             : 6px;
+  padding         : 8px 12px 6px;
+  background      : #{$surface};
+  border-bottom   : 1px solid $border;
+  overflow-x      : auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width : none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+.universe-chip {
+  display        : flex;
+  align-items    : center;
+  gap            : 4px;
+  padding        : 5px 12px;
+  border-radius  : 20px;
+  border         : 1px solid $border;
+  background     : $surface-2;
+  cursor         : pointer;
+  white-space    : nowrap;
+  transition     : all 0.2s ease;
+  flex-shrink    : 0;
+
+  .universe-emoji { font-size: 14px; }
+  .universe-label { font-size: 12px; font-weight: 600; color: $text-muted; }
+
+  &:active { opacity: 0.7; }
+
+  &.universe-active {
+    border-color    : $neon-blue;
+    background      : rgba(0,212,255,0.1);
+    box-shadow      : 0 0 10px rgba(0,212,255,0.2);
+
+    .universe-label { color: $neon-blue; }
+  }
+}
+
 // ── Agent bar ───────────────────────────────────────────────────────────────
 
 .agent-bar {
@@ -163,6 +204,10 @@ $user-grad-to  : #ff0080;
   border-radius: 20px;
   padding      : 6px 12px;
   background   : rgba(0,212,255,0.05);
+  cursor       : pointer;
+  transition   : background 0.15s ease;
+
+  &:active { background: rgba(0,212,255,0.15); }
 }
 
 // ── Message rows ────────────────────────────────────────────────────────────
