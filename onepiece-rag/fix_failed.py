@@ -1,13 +1,16 @@
 import json
 import os
+import sys
 import time
+import argparse
 import logging
 import ollama
 import chromadb
 
 from config import (
     EMBEDDING_MODEL, CHROMA_DIR,
-    COLLECTION_NAME, LOG_FILE, RETRY_FILE
+    COLLECTION_NAME, LOG_FILE, RETRY_FILE,
+    SUPPORTED_UNIVERSES
 )
 
 # ─── Logger ────────────────────────────────────────────────────────────────
@@ -158,26 +161,40 @@ def embed_and_insert(collection, chunk, retries=3):
 # ─── Main ──────────────────────────────────────────────────────────────────
 
 def main():
+    parser = argparse.ArgumentParser(description="Re-embed failed chunks")
+    parser.add_argument(
+        "--anime",
+        choices=list(SUPPORTED_UNIVERSES.keys()),
+        default="onepiece",
+        help="Which anime's failed chunks to fix"
+    )
+    args = parser.parse_args()
+
+    universe   = SUPPORTED_UNIVERSES[args.anime]
+    chroma_dir = universe["chroma_dir"]
+    collection_name = universe["collection"]
+    retry_file = f"{args.anime}_failed_chunks.json"
+
     log.info("=" * 55)
-    log.info("🏴‍☠️  Fix Failed Chunks")
+    log.info(f"Fix Failed Chunks — {universe['display_name']}")
     log.info(f"Embedding model : {EMBEDDING_MODEL}")
-    log.info(f"ChromaDB path   : {CHROMA_DIR}")
-    log.info(f"Retry file      : {RETRY_FILE}")
+    log.info(f"ChromaDB path   : {chroma_dir}")
+    log.info(f"Retry file      : {retry_file}")
     log.info("=" * 55)
 
     # Load failed chunks
-    if not os.path.exists(RETRY_FILE):
-        log.info("No failed_chunks.json found — nothing to fix!")
+    if not os.path.exists(retry_file):
+        log.info(f"No {retry_file} found — nothing to fix!")
         return
 
-    with open(RETRY_FILE, 'r', encoding='utf-8') as f:
+    with open(retry_file, 'r', encoding='utf-8') as f:
         failed = json.load(f)
 
     log.info(f"Failed chunks loaded: {len(failed)}\n")
 
     # Setup ChromaDB
-    client     = chromadb.PersistentClient(path=CHROMA_DIR)
-    collection = client.get_collection(name=COLLECTION_NAME)
+    client     = chromadb.PersistentClient(path=chroma_dir)
+    collection = client.get_collection(name=collection_name)
     log.info(f"ChromaDB loaded : {collection.count()} chunks\n")
 
     success      = 0
@@ -241,14 +258,14 @@ def main():
 
     # Update retry file
     if still_failed:
-        with open(RETRY_FILE, 'w', encoding='utf-8') as f:
+        with open(retry_file, 'w', encoding='utf-8') as f:
             json.dump(still_failed, f, ensure_ascii=False, indent=2)
-        log.warning(f"Remaining failures saved to {RETRY_FILE}")
-        log.warning("Re-run: python fix_failed.py")
+        log.warning(f"Remaining failures saved to {retry_file}")
+        log.warning(f"Re-run: python fix_failed.py --anime {args.anime}")
     else:
-        os.remove(RETRY_FILE)
-        log.info("🏴‍☠️  All chunks recovered! Retry file cleared.")
-        log.info("Run: python rag.py")
+        os.remove(retry_file)
+        log.info("All chunks recovered! Retry file cleared.")
+        log.info(f"Run: python server.py")
 
 if __name__ == "__main__":
     main()
