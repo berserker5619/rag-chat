@@ -317,7 +317,7 @@ export class ChatService {
     }
 
     stats(): Observable<StatsResponse> {
-        return this.http.get<StatsResponse>(`${this.apiUrl}/stats`, { headers: this.getHeaders() });
+        return this.http.get<StatsResponse>(`${this.apiUrl}/health/stats`, { headers: this.getHeaders() });
     }
 
     clearSession(): Observable<any> {
