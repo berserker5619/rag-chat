@@ -66,17 +66,17 @@ router.post(
   queueMiddleware,
   async (req, res) => {
     const requestId = uuidv4().substring(0, 8);
-    const { question } = req.body;
+    const { question, universe = 'all' } = req.body;
     const sessionId    = req.sessionId;
     const session      = req.session;
 
     console.log(
-      `[${requestId}] Chat | Session: ${sessionId} | ` +
+      `[${requestId}] Chat | Session: ${sessionId} | Universe: ${universe} | ` +
       `Q: "${question.substring(0, 60)}"`
     );
 
     try {
-      const result = await rag.chat(question, session?.history || []);
+      const result = await rag.chat(question, session?.history || [], universe);
 
       // Save to session history
       if (session) {
@@ -128,12 +128,12 @@ router.post(
   queueMiddleware,
   async (req, res) => {
     const requestId = uuidv4().substring(0, 8);
-    const { question } = req.body;
+    const { question, universe = 'all' } = req.body;
     const sessionId    = req.sessionId;
     const session      = req.session;
 
     console.log(
-      `[${requestId}] Stream | Session: ${sessionId} | ` +
+      `[${requestId}] Stream | Session: ${sessionId} | Universe: ${universe} | ` +
       `Q: "${question.substring(0, 60)}"`
     );
 
@@ -150,7 +150,8 @@ router.post(
     try {
       const stream = await rag.chatStream(
         question,
-        session?.history || []
+        session?.history || [],
+        universe
       );
 
       stream.on('data', chunk => {
@@ -244,12 +245,12 @@ router.post(
   validateQuestion,
   async (req, res) => {
     const requestId  = uuidv4().substring(0, 8);
-    const { question } = req.body;
+    const { question, universe = 'all' } = req.body;
     const sessionId    = req.sessionId;
     const session      = req.session;
 
     console.log(
-      `[${requestId}] Agent stream | Session: ${sessionId} | Q: "${question.substring(0, 60)}"`
+      `[${requestId}] Agent stream | Session: ${sessionId} | Universe: ${universe} | Q: "${question.substring(0, 60)}"`
     );
 
     res.setHeader('Content-Type',     'text/event-stream');
@@ -262,7 +263,7 @@ router.post(
     let finalAnswer = '';
 
     try {
-      const stream = await rag.agentStream(question, session?.history || []);
+      const stream = await rag.agentStream(question, session?.history || [], universe);
 
       stream.on('data', chunk => {
         const text = chunk.toString();

@@ -328,5 +328,12 @@ if __name__ == "__main__":
         required=True,
         help="Which anime wiki to scrape",
     )
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=CHUNK_SIZE,
+        help=f"Words per chunk (default: {CHUNK_SIZE})",
+    )
     args = parser.parse_args()
+    CHUNK_SIZE = args.chunk_size
     scrape(args.anime)

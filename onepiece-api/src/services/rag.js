@@ -61,17 +61,18 @@ const stats = async () => {
 
 // ── Simple chat ────────────────────────────────────────────────────────────
 
-const chat = async (question, history = []) => {
-  const response = await ragClient.post('/chat', { question, history });
+const chat = async (question, history = [], universe = 'all') => {
+  const response = await ragClient.post('/chat', { question, history, universe });
   return response.data;
 };
 
 // ── Streaming chat ─────────────────────────────────────────────────────────
 
-const chatStream = async (question, history = []) => {
+const chatStream = async (question, history = [], universe = 'all') => {
   const response = await ragClient.post('/chat/stream', {
     question,
-    history
+    history,
+    universe
   }, {
     responseType: 'stream',
     timeout     : 120000
@@ -81,10 +82,10 @@ const chatStream = async (question, history = []) => {
 
 // ── Agent stream ────────────────────────────────────────────────────────────
 
-const agentStream = async (question, history = []) => {
-  const response = await ragClient.post('/agent/stream', { question, history }, {
+const agentStream = async (question, history = [], universe = 'all') => {
+  const response = await ragClient.post('/agent/stream', { question, history, universe }, {
     responseType: 'stream',
-    timeout     : 600000  // agent makes multiple LLM + retrieval calls
+    timeout     : 600000
   });
   return response.data;
 };

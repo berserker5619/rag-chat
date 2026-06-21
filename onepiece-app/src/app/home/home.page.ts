@@ -52,7 +52,11 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   readonly universeOptions: UniverseOption[] = [
     {
       key: 'all', label: 'All', emoji: '🌐',
-      chips: ['Who is the strongest Yonko?', 'Naruto vs Luffy — who wins?', 'Explain the Rumbling']
+      chips: [
+        'If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?',
+        'Which is more terrifying: the Rumbling, Aizen\'s Kyoka Suigetsu, or the Death Note?',
+        'Whitebeard, the Soul King, and the One-Eyed Owl — whose death changed the world most?',
+      ]
     },
     {
       key: 'onepiece', label: 'One Piece', emoji: '🏴‍☠️',
@@ -67,7 +71,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       chips: ['What is Bankai?', 'Who are the Espada?', 'Explain Hollowfication']
     },
     {
-      key: 'aot', label: 'AOT', emoji: '⚡',
+      key: 'aot', label: 'AOT', emoji: '👹',
       chips: ['Who is the Attack Titan?', 'Explain the Rumbling', 'What are the Nine Titans?']
     },
     {
@@ -135,7 +139,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       const welcome: Message = {
         id       : 'welcome',
         role     : 'assistant',
-        content  : '👋 Welcome to OtakuAI!\n\nI have knowledge from One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, and Death Note wikis.\n\nSelect an anime above to focus your search, or keep it on All to search across everything.\n\nTip: Tap ⚡ to enable Agent Mode — the AI searches multiple sources and shows its reasoning.',
+        content  : '👋 Welcome to OtakuAI!\n\nI know One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, and Death Note.\n\nPick a universe tab to focus, or keep All for cross-anime questions.\n\nTip: Tap ⚡ Agent Mode for deep cross-universe comparisons — the AI reasons step by step across all wikis.',
         sources  : [],
         timestamp: new Date()
       };
@@ -178,7 +182,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   toggleAgentMode() {
     this.chatService.toggleAgentMode();
     this.showToast(
-      this.agentMode ? 'Chat mode' : 'Agent mode — AI will reason step by step',
+      this.agentMode ? 'Agent mode — AI will reason step by step' : 'Chat mode',
       'medium'
     );
   }

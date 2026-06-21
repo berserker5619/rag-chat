@@ -413,7 +413,7 @@ def _lookup(name: str, universe: str = "all") -> tuple[list, list]:
 
 def _universe_display(universe: str) -> str:
     if universe == "all":
-        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan)"
+        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, Death Note)"
     cfg = SUPPORTED_UNIVERSES.get(universe)
     return cfg["display_name"] if cfg else universe
 

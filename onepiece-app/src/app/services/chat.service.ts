@@ -246,7 +246,7 @@ export class ChatService {
     private agentStreamResponse(question: string): Promise<void> {
         const universe = this.universeSubject.value;
         return new Promise((resolve, reject) => {
-            fetch(`${this.apiUrl}/agent/stream`, {
+            fetch(`${this.apiUrl}/chat/agent/stream`, {
                 method : 'POST',
                 headers: {
                     'Content-Type'              : 'application/json',
