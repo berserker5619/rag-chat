@@ -16,7 +16,7 @@ def build_tools_block() -> str:
 
 def _subject(universe: str) -> str:
     if universe == "all":
-        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan)"
+        return "anime and manga (One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, Death Note)"
     cfg = SUPPORTED_UNIVERSES.get(universe)
     return cfg["display_name"] if cfg else universe
 
@@ -33,6 +33,11 @@ TOOL SELECTION GUIDE:
 - lookup      → use for ANY specific named thing: characters, locations, organizations,
                 powers/abilities, weapons, arcs, races, techniques — anything with a proper name.
                 Examples: Shanks, Naruto Uzumaki, Survey Corps, Bankai, Gomu Gomu no Mi, Wano
+                IMPORTANT: If a name is short (1-3 characters) or common, include the series name
+                so the search is specific. Examples: lookup(L Death Note detective),
+                lookup(C Code Geass), lookup(V Bleach).
+                If the question tells you which series a character is from, always include it:
+                "L from Death Note" → lookup(L Death Note), "Shikamaru from Naruto" → lookup(Shikamaru Naruto)
 - search_wiki → use for general concepts, rankings, events, or questions without a single named subject.
                 Examples: "Yonko power ranking", "how Haki works", "strongest characters", "Titan types"
 
@@ -78,7 +83,7 @@ def _history_block(history: list[dict]) -> str:
             pairs.append(f"User: {q}\nAssistant: {short_a}")
     if not pairs:
         return ""
-    turns = "\n\n".join(pairs[-3:])
+    turns = "\n\n".join(pairs[-8:])
     return f"PREVIOUS CONVERSATION:\n{turns}\n"
 
 
@@ -137,9 +142,11 @@ def build_synthesis_prompt(question: str, steps: list[dict],
     history_section = f"\n{conv}" if conv else ""
 
     return f"""You are an expert on {subject}.
-Answer the question using ONLY the wiki excerpts below.
-Be direct and specific. If the question asks for a ranking or comparison, give one based on the evidence.
-Do not say "it is difficult to say" — make a call based on the available evidence.
+Use the wiki excerpts below to answer the question. Stick to facts in the excerpts; do not invent details.
+- Give a direct answer and make a clear call. Do not say "it depends" or hedge excessively.
+- For comparisons, pick a winner or rank them based on the evidence.
+- If info on one subject is thin, note it briefly but still answer for what you do have.
+- Only refuse entirely if the excerpts share zero relevance to the question.
 {history_section}
 Question: {question}
 

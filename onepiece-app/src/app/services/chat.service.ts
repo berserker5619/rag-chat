@@ -262,6 +262,7 @@ export class ChatService {
                 const decoder = new TextDecoder();
                 let buffer = '';
                 let steps: AgentStep[] = [];
+                let answerContent = '';
 
                 const read = (): Promise<void> =>
                     reader.read().then(({ done, value }) => {
@@ -276,10 +277,16 @@ export class ChatService {
                             try {
                                 const step: AgentStep = JSON.parse(line.slice(6));
 
+                                if ((step as any).type === 'answer_token') {
+                                    answerContent += (step as any).token || '';
+                                    this.updateLastMessage({ content: answerContent, streaming: true });
+                                    continue;
+                                }
+
                                 if (step.type === 'final_answer') {
                                     steps.push(step);
                                     this.updateLastMessage({
-                                        content: step.content || '',
+                                        content: answerContent || step.content || '',
                                         sources: step.sources || [],
                                         streaming: false,
                                         agentSteps: [...steps]

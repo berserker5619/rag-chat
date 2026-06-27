@@ -296,8 +296,13 @@ def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
 
 
 def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
-    candidates     = TOP_K * 3
-    query_enriched = f"{name} history background role significance abilities"
+    candidates = TOP_K * 3
+    # For short names (≤3 chars) the bare name is too noisy for BM25; pad with context
+    base_name      = name.split()[0] if name else name
+    if len(base_name) <= 3:
+        query_enriched = f"{name} character biography personality abilities role"
+    else:
+        query_enriched = f"{name} history background role significance abilities"
     collection     = ud["collection"]
     bm25_index     = ud["bm25_index"]
     bm25_docs      = ud["bm25_docs"]
@@ -387,7 +392,45 @@ def _retrieve(question: str, universe: str = "all") -> tuple[list, list]:
     return chunks, sources
 
 
+# Keywords the agent may include in lookup inputs to hint at a specific universe
+_UNIVERSE_HINTS: dict[str, str] = {
+    "death note": "deathnote",
+    "deathnote":  "deathnote",
+    "naruto":     "naruto",
+    "one piece":  "onepiece",
+    "onepiece":   "onepiece",
+    "bleach":     "bleach",
+    "attack on titan": "aot",
+    "aot":        "aot",
+    "tokyo ghoul":"tokyoghoul",
+    "tokyoghoul": "tokyoghoul",
+}
+
+def _strip_universe_hint(name: str) -> tuple[str, str | None]:
+    """
+    If the agent embedded a universe name in the lookup input (e.g. 'L Death Note'),
+    strip it and return (clean_name, universe_key).
+    """
+    lower = name.lower()
+    for hint, key in _UNIVERSE_HINTS.items():
+        if hint in lower:
+            cleaned = lower.replace(hint, "").strip(" ,:-")
+            # Restore original casing for the part that remains
+            original_remaining = name.lower().replace(hint, "").strip(" ,:-")
+            return original_remaining if original_remaining else name, key
+    return name, None
+
+
 def _lookup(name: str, universe: str = "all") -> tuple[list, list]:
+    # If the agent embedded a universe hint (e.g. "L Death Note"), scope to that universe
+    if universe == "all":
+        clean_name, hinted_universe = _strip_universe_hint(name)
+        if hinted_universe and hinted_universe in universes:
+            ud = universes[hinted_universe]
+            chunks, sources = _lookup_one(clean_name or name, ud)
+            log.info(f"Lookup '{name}' → scoped to [{hinted_universe}] via hint: {len(chunks)} chunks")
+            return chunks, sources
+
     if universe != "all":
         ud = universes.get(universe)
         if not ud:
@@ -444,27 +487,44 @@ Question: {question}
 
 Answer:"""
 
-# ── Blocking generators ───────────────────────────────────────────────────────
+# ── Groq helpers with rate-limit retry ───────────────────────────────────────
+
+def _groq_retry(fn, retries: int = 3, base_wait: float = 20.0):
+    """Call fn(); on 429 RateLimitError wait and retry up to `retries` times."""
+    import groq as _groq
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except _groq.RateLimitError as e:
+            if attempt == retries:
+                raise
+            wait = base_wait * (2 ** attempt)
+            log.warning(f"Groq rate-limited — waiting {wait:.0f}s (attempt {attempt+1}/{retries})")
+            time.sleep(wait)
 
 def _generate(prompt: str) -> dict:
-    response = groq_client.chat.completions.create(
-        model=CHAT_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-        top_p=0.9,
-        max_tokens=2048,
-    )
-    return {"response": response.choices[0].message.content}
+    def call():
+        response = groq_client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            top_p=0.9,
+            max_tokens=2048,
+        )
+        return {"response": response.choices[0].message.content}
+    return _groq_retry(call)
 
 def _generate_stream(prompt: str):
-    return groq_client.chat.completions.create(
-        model=CHAT_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-        top_p=0.9,
-        max_tokens=2048,
-        stream=True,
-    )
+    def call():
+        return groq_client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            top_p=0.9,
+            max_tokens=2048,
+            stream=True,
+        )
+    return _groq_retry(call)
 
 # ── Middleware ────────────────────────────────────────────────────────────────
 

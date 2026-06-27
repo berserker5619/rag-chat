@@ -152,9 +152,9 @@
           </div>
 
           <!-- Answer -->
-          <p *ngIf="msg.content" class="message-text" [class.agent-answer]="msg.agentMode">
-            {{ msg.content }}
-          </p>
+          <div *ngIf="msg.content" class="message-text" [class.agent-answer]="msg.agentMode"
+               [innerHTML]="msg.content | markdown">
+          </div>
 
           <!-- Sources -->
           <div *ngIf="showSources && msg.sources?.length && !msg.streaming" class="sources">

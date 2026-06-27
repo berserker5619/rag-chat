@@ -19,12 +19,14 @@ groq_client = Groq(api_key=GROQ_API_KEY)
 log = logging.getLogger("agent")
 
 MAX_STEPS     = 8
-MAX_OBS_CHARS = 600
+MAX_OBS_CHARS = 1200
 
 COMPARISON_KEYWORDS = {
     "compare", "versus", "vs", "difference", "contrast", "both", "between",
-    "stronger", "strongest", "weakest", "powerful", "who wins", "better",
-    "rank", "ranking", "among", "which", "who is the"
+    "stronger", "strongest", "weakest", "powerful", "who wins", "who would win",
+    "who will win", "better", "rank", "ranking", "among", "which", "who is the",
+    "battle", "fight", "win", "wits", "smarter", "outsmart", "outthink", "outwit",
+    "intelligence", "clever", "genius"
 }
 
 def _max_searches(question: str) -> int:
@@ -32,22 +34,55 @@ def _max_searches(question: str) -> int:
     is_comparison = any(kw in lower for kw in COMPARISON_KEYWORDS)
     if not is_comparison:
         return 1
-    subject_count = lower.count(',') + lower.count(' and ') + 1
+    subject_count = lower.count(',') + lower.count(' and ') + lower.count(' or ') + 1
     if subject_count >= 3:
         return 3
     return 2
 
 
+def _groq_retry(fn, retries: int = 3, base_wait: float = 10.0):
+    import groq as _groq, time as _time
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except _groq.RateLimitError:
+            if attempt == retries:
+                raise
+            wait = base_wait * (2 ** attempt)
+            log.warning(f"Groq rate-limited — waiting {wait:.0f}s (attempt {attempt+1}/{retries})")
+            _time.sleep(wait)
+
+
 def _llm(prompt: str) -> str:
-    response = groq_client.chat.completions.create(
-        model=CHAT_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.2,
-        top_p=0.9,
-        max_tokens=2048,
-        stop=["OBSERVATION:"],
-    )
+    def call():
+        return groq_client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2,
+            top_p=0.9,
+            max_tokens=2048,
+            stop=["OBSERVATION:"],
+        )
+    response = _groq_retry(call)
     return response.choices[0].message.content.strip()
+
+
+def _llm_stream(prompt: str):
+    """Yields text tokens from a streaming Groq completion."""
+    def call():
+        return groq_client.chat.completions.create(
+            model=CHAT_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2,
+            top_p=0.9,
+            max_tokens=2048,
+            stream=True,
+        )
+    stream = _groq_retry(call)
+    for chunk in stream:
+        token = chunk.choices[0].delta.content
+        if token:
+            yield token
 
 
 def _parse(text: str) -> dict:
@@ -63,7 +98,8 @@ def _parse(text: str) -> dict:
 
     inp = re.search(r"INPUT\s*:\s*(.+?)(?=OBSERVATION\s*:|THOUGHT\s*:|FINAL_ANSWER\s*:|$)", text, re.S | re.I)
     if inp:
-        result["input"] = inp.group(1).strip()
+        # Take only the first line — LLM sometimes appends commentary on subsequent lines
+        result["input"] = inp.group(1).strip().split('\n')[0].strip()
 
     final = re.search(r"FINAL_ANSWER\s*:\s*(.+)", text, re.S | re.I)
     if final:
@@ -189,9 +225,11 @@ def run_agent(question: str, history: list = None,
     log.warning(f"Agent hit max steps ({MAX_STEPS}), forcing synthesis")
 
     try:
-        prompt = build_synthesis_prompt(question, steps, history, universe=universe)
-        raw    = _llm(prompt)
-        answer = raw.strip()
+        prompt  = build_synthesis_prompt(question, steps, history, universe=universe)
+        answer  = ""
+        for token in _llm_stream(prompt):
+            answer += token
+            yield {"type": "answer_token", "token": token}
     except Exception:
         answer = "I was unable to complete the search within the step limit."
 

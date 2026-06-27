@@ -18,6 +18,7 @@ import {
   searchOutline, bulbOutline, checkmarkCircleOutline
 } from 'ionicons/icons';
 import { ChatService, Message, Universe } from '../services/chat.service';
+import { MarkdownPipe } from './markdown.pipe';
 
 interface UniverseOption {
   key    : Universe;
@@ -35,6 +36,7 @@ interface UniverseOption {
     CommonModule, FormsModule,
     IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
     IonContent, IonFooter, IonTextarea,
+    MarkdownPipe,
   ]
 })
 export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
