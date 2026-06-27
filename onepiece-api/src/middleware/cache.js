@@ -66,20 +66,20 @@ const cache = new LRUCache(
   parseInt(process.env.CACHE_TTL_SECONDS) || 300
 );
 
-// Cache key — normalize question
-const cacheKey = (question) =>
-  question.toLowerCase().trim().replace(/\s+/g, ' ');
+// Cache key — normalize question + scope by universe
+const cacheKey = (question, universe = 'all') =>
+  `${universe}::${question.toLowerCase().trim().replace(/\s+/g, ' ')}`;
 
 // Cache middleware — only caches GET-equivalent chat requests
 const cacheMiddleware = (req, res, next) => {
   if (req.method !== 'POST') return next();
 
-  const { question, history } = req.body;
+  const { question, history, universe = 'all' } = req.body;
 
   // Don't cache if conversation has history
   if (history && history.length > 0) return next();
 
-  const key    = cacheKey(question);
+  const key    = cacheKey(question, universe);
   const cached = cache.get(key);
 
   if (cached) {

@@ -1,5 +1,5 @@
 import { Component, OnInit, OnDestroy,
-         ViewChild, ElementRef, AfterViewChecked } from '@angular/core';
+         ViewChild, ElementRef, AfterViewChecked, HostListener } from '@angular/core';
 import { CommonModule }  from '@angular/common';
 import { FormsModule }   from '@angular/forms';
 import { Subscription }  from 'rxjs';
@@ -15,7 +15,8 @@ import {
   send, hourglassOutline,
   flash, flashOutline,
   chevronDownOutline, chevronUpOutline,
-  searchOutline, bulbOutline, checkmarkCircleOutline
+  searchOutline, bulbOutline, checkmarkCircleOutline,
+  arrowDownCircleOutline
 } from 'ionicons/icons';
 import { ChatService, Message, Universe } from '../services/chat.service';
 import { MarkdownPipe } from './markdown.pipe';
@@ -50,6 +51,12 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   showSources      : boolean   = true;
   agentMode        : boolean   = false;
   selectedUniverse : Universe  = 'all';
+  showScrollFab    : boolean   = false;
+
+  readonly maxLength = 500;
+  get charCount(): number { return this.question.length; }
+  get showCounter(): boolean { return this.charCount > 400; }
+  get charsLeft(): number { return this.maxLength - this.charCount; }
 
   readonly universeOptions: UniverseOption[] = [
     {
@@ -105,7 +112,8 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       send, hourglassOutline,
       flash, flashOutline,
       chevronDownOutline, chevronUpOutline,
-      searchOutline, bulbOutline, checkmarkCircleOutline
+      searchOutline, bulbOutline, checkmarkCircleOutline,
+      arrowDownCircleOutline
     });
   }
 
@@ -205,6 +213,12 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   countSearches(msg: Message): number {
     return (msg.agentSteps || []).filter(s => s.type === 'action').length;
+  }
+
+  onMessageListScroll(event: Event) {
+    const el = event.target as HTMLElement;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    this.showScrollFab = distFromBottom > 200;
   }
 
   scrollToBottom() {

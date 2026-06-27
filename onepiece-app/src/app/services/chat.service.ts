@@ -80,6 +80,8 @@ export class ChatService {
 
     private loadSession() {
         this.sessionId = localStorage.getItem('sessionId') || '';
+        const saved = localStorage.getItem('selectedUniverse') as Universe;
+        if (saved) this.universeSubject.next(saved);
     }
 
     private saveSession(sessionId: string) {
@@ -101,6 +103,7 @@ export class ChatService {
 
     setUniverse(universe: Universe) {
         this.universeSubject.next(universe);
+        localStorage.setItem('selectedUniverse', universe);
     }
 
     toggleAgentMode() {
@@ -146,8 +149,9 @@ export class ChatService {
         try {
             await this.streamResponse(question);
         } catch (err: any) {
-            this.updateLastMessage({ content: 'Sorry, something went wrong.', streaming: false });
-            this.errorSubject.next(err.message || 'Request failed');
+            const msg = err.message || 'Request failed';
+            this.updateLastMessage({ content: `Error: ${msg}`, streaming: false });
+            this.errorSubject.next(msg);
         } finally {
             this.loadingSubject.next(false);
         }
@@ -174,8 +178,9 @@ export class ChatService {
         try {
             await this.agentStreamResponse(question);
         } catch (err: any) {
-            this.updateLastMessage({ content: 'Agent failed. Please try again.', streaming: false });
-            this.errorSubject.next(err.message || 'Agent request failed');
+            const msg = err.message || 'Agent request failed';
+            this.updateLastMessage({ content: `Agent error: ${msg}`, streaming: false });
+            this.errorSubject.next(msg);
         } finally {
             this.loadingSubject.next(false);
         }

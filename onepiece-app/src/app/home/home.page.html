@@ -52,7 +52,7 @@
 
 <ion-content class="chat-content" [scrollEvents]="false">
 
-  <div class="message-list" #messageList>
+  <div class="message-list" #messageList (scroll)="onMessageListScroll($event)">
 
     <!-- Empty state -->
     <div class="empty-state" *ngIf="messages.length === 0">
@@ -179,6 +179,11 @@
 
   </div>
 
+  <!-- Scroll-to-bottom FAB -->
+  <div class="scroll-fab" *ngIf="showScrollFab" (click)="scrollToBottom()">
+    <ion-icon name="arrow-down-circle-outline"></ion-icon>
+  </div>
+
 </ion-content>
 
 <!-- Input bar -->
@@ -197,6 +202,10 @@
         [disabled]="loading"
         class="chat-input">
       </ion-textarea>
+
+      <span *ngIf="showCounter" class="char-counter" [class.char-warn]="charsLeft <= 50">
+        {{ charsLeft }}
+      </span>
 
       <ion-button
         (click)="send()"
