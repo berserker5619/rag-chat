@@ -19,8 +19,10 @@ import {
   starOutline, star,
   shareOutline, timeOutline,
   eyeOutline, eyeOffOutline,
+  ellipsisHorizontalOutline,
 } from 'ionicons/icons';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
+import { Share } from '@capacitor/share';
 import { ChatService, Message, Universe, Bookmark } from '../services/chat.service';
 import { MarkdownPipe } from './markdown.pipe';
 
@@ -121,6 +123,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       starOutline, star,
       shareOutline, timeOutline,
       eyeOutline, eyeOffOutline,
+      ellipsisHorizontalOutline,
     });
   }
 
@@ -230,9 +233,33 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   toggleBookmark(msg: Message) {
+    const wasBookmarked = this.bookmarkedIds.has(msg.id);
     this.chatService.toggleBookmark(msg);
-    const saved = this.bookmarkedIds.has(msg.id);
-    this.showToast(saved ? 'Removed from bookmarks' : 'Bookmarked!', 'medium', 1500);
+    this.showToast(wasBookmarked ? 'Removed from bookmarks' : 'Bookmarked!', 'medium', 1500);
+  }
+
+  async showMore() {
+    const sheet = await this.actionSheetCtrl.create({
+      buttons: [
+        {
+          text   : 'Recent Questions',
+          icon   : 'time-outline',
+          handler: () => this.showHistory()
+        },
+        {
+          text   : `Bookmarks${this.chatService.bookmarks.length ? ' (' + this.chatService.bookmarks.length + ')' : ''}`,
+          icon   : 'star-outline',
+          handler: () => this.showBookmarks()
+        },
+        {
+          text   : this.showSources ? 'Hide Sources' : 'Show Sources',
+          icon   : this.showSources ? 'eye-off-outline' : 'eye-outline',
+          handler: () => this.toggleSources()
+        },
+        { text: 'Cancel', role: 'cancel' }
+      ]
+    });
+    await sheet.present();
   }
 
   async showBookmarks() {
@@ -275,11 +302,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   async shareMessage(content: string) {
     try {
-      if ((navigator as any).share) {
-        await (navigator as any).share({ text: content });
-      } else {
-        await this.copyMessage(content);
-      }
+      await Share.share({ text: content });
     } catch {
       await this.copyMessage(content);
     }

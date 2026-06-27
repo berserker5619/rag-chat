@@ -16,19 +16,8 @@
           [class.neon-active]="agentMode">
         </ion-icon>
       </ion-button>
-      <ion-button (click)="showHistory()" fill="clear">
-        <ion-icon name="time-outline" class="toolbar-icon"></ion-icon>
-      </ion-button>
-      <ion-button (click)="showBookmarks()" fill="clear">
-        <ion-icon name="star-outline" class="toolbar-icon"
-          [class.neon-star]="chatService.bookmarks.length > 0">
-        </ion-icon>
-      </ion-button>
-      <ion-button (click)="toggleSources()" fill="clear">
-        <ion-icon
-          [name]="showSources ? 'eye-outline' : 'eye-off-outline'"
-          class="toolbar-icon">
-        </ion-icon>
+      <ion-button (click)="showMore()" fill="clear">
+        <ion-icon name="ellipsis-horizontal-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
       <ion-button (click)="clearChat()" fill="clear">
         <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
@@ -174,8 +163,8 @@
             <span *ngFor="let s of msg.sources" class="source-chip" (click)="copyMessage(s)" title="Tap to copy">{{ s }}</span>
           </div>
 
-          <!-- Message actions -->
-          <div *ngIf="msg.content && !msg.streaming" class="message-actions">
+          <!-- Message actions (hidden on welcome message) -->
+          <div *ngIf="msg.content && !msg.streaming && msg.id !== 'welcome'" class="message-actions">
             <span class="time">{{ formatTime(msg.timestamp) }}</span>
             <ion-button fill="clear" size="small" (click)="shareMessage(msg.content)">
               <ion-icon name="share-outline" slot="icon-only"></ion-icon>
