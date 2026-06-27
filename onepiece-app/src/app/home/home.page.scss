@@ -332,6 +332,10 @@ $user-grad-to  : #ff0080;
   border       : 1px solid rgba(0,212,255,0.25);
   border-radius: 12px;
   padding      : 2px 8px;
+  cursor       : pointer;
+  transition   : background 0.15s ease;
+
+  &:active { background: rgba(0,212,255,0.2); }
 }
 
 // ── Message actions ─────────────────────────────────────────────────────────
@@ -473,6 +477,17 @@ $user-grad-to  : #ff0080;
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.step-status {
+  display    : flex;
+  align-items: center;
+  gap        : 5px;
+  color      : rgba(255, 165, 0, 0.8);
+  font-style : italic;
+  font-size  : 11px;
+
+  ion-icon { font-size: 12px; }
+}
 
 .step-analyzing {
   display    : flex;

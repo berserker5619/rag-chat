@@ -40,7 +40,7 @@ def _max_searches(question: str) -> int:
     return 2
 
 
-def _groq_retry(fn, retries: int = 3, base_wait: float = 10.0):
+def _groq_retry(fn, retries: int = 3, base_wait: float = 10.0, on_retry=None):
     import groq as _groq, time as _time
     for attempt in range(retries + 1):
         try:
@@ -48,12 +48,14 @@ def _groq_retry(fn, retries: int = 3, base_wait: float = 10.0):
         except _groq.RateLimitError:
             if attempt == retries:
                 raise
-            wait = base_wait * (2 ** attempt)
-            log.warning(f"Groq rate-limited — waiting {wait:.0f}s (attempt {attempt+1}/{retries})")
+            wait = int(base_wait * (2 ** attempt))
+            log.warning(f"Groq rate-limited — waiting {wait}s (attempt {attempt+1}/{retries})")
+            if on_retry:
+                on_retry(wait)
             _time.sleep(wait)
 
 
-def _llm(prompt: str) -> str:
+def _llm(prompt: str, on_retry=None) -> str:
     def call():
         return groq_client.chat.completions.create(
             model=CHAT_MODEL,
@@ -63,11 +65,11 @@ def _llm(prompt: str) -> str:
             max_tokens=2048,
             stop=["OBSERVATION:"],
         )
-    response = _groq_retry(call)
+    response = _groq_retry(call, on_retry=on_retry)
     return response.choices[0].message.content.strip()
 
 
-def _llm_stream(prompt: str):
+def _llm_stream(prompt: str, on_retry=None):
     """Yields text tokens from a streaming Groq completion."""
     def call():
         return groq_client.chat.completions.create(
@@ -78,7 +80,7 @@ def _llm_stream(prompt: str):
             max_tokens=2048,
             stream=True,
         )
-    stream = _groq_retry(call)
+    stream = _groq_retry(call, on_retry=on_retry)
     for chunk in stream:
         token = chunk.choices[0].delta.content
         if token:
@@ -125,16 +127,24 @@ def run_agent(question: str, history: list = None,
     history         = history or []
     tool_calls_made = 0
     search_limit    = _max_searches(question)
+    _retry_events: list = []
+
+    def _on_retry(wait: int):
+        _retry_events.append({"type": "status", "content": f"Groq rate limited — retrying in {wait}s…"})
 
     for step_num in range(1, MAX_STEPS + 1):
         prompt = build_agent_prompt(question, steps, history, universe=universe)
         log.info(f"Agent step {step_num}/{MAX_STEPS} [universe={universe}]")
 
         try:
-            raw = _llm(prompt)
+            raw = _llm(prompt, on_retry=_on_retry)
         except Exception as e:
             yield {"type": "error", "content": f"LLM call failed: {e}"}
             return
+
+        for evt in _retry_events:
+            yield evt
+        _retry_events.clear()
 
         log.info(f"LLM raw output:\n{raw}")
         parsed = _parse(raw)
@@ -227,9 +237,12 @@ def run_agent(question: str, history: list = None,
     try:
         prompt  = build_synthesis_prompt(question, steps, history, universe=universe)
         answer  = ""
-        for token in _llm_stream(prompt):
+        for token in _llm_stream(prompt, on_retry=_on_retry):
             answer += token
             yield {"type": "answer_token", "token": token}
+        for evt in _retry_events:
+            yield evt
+        _retry_events.clear()
     except Exception:
         answer = "I was unable to complete the search within the step limit."
 

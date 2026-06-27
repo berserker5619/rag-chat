@@ -1,5 +1,5 @@
 import { Component, OnInit, OnDestroy,
-         ViewChild, ElementRef, AfterViewChecked, HostListener } from '@angular/core';
+         ViewChild, ElementRef, AfterViewChecked } from '@angular/core';
 import { CommonModule }  from '@angular/common';
 import { FormsModule }   from '@angular/forms';
 import { Subscription }  from 'rxjs';
@@ -18,6 +18,7 @@ import {
   searchOutline, bulbOutline, checkmarkCircleOutline,
   arrowDownCircleOutline
 } from 'ionicons/icons';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { ChatService, Message, Universe } from '../services/chat.service';
 import { MarkdownPipe } from './markdown.pipe';
 
@@ -128,9 +129,11 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       this.chatService.universe$.subscribe(u => this.selectedUniverse = u),
       this.chatService.error$.subscribe(e => {
         if (e) this.showToast(e, 'danger');
+      }),
+      this.chatService.historyLoaded$.subscribe(loaded => {
+        if (loaded && this.messages.length === 0) this.showWelcome();
       })
     );
-    setTimeout(() => this.showWelcome(), 300);
   }
 
   ngAfterViewChecked() {
@@ -157,8 +160,9 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     }
   }
 
-  setUniverse(universe: Universe) {
+  async setUniverse(universe: Universe) {
     this.chatService.setUniverse(universe);
+    Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     const opt = this.universeOptions.find(u => u.key === universe);
     this.showToast(`Searching: ${opt?.label || universe}`, 'medium');
   }
@@ -172,6 +176,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     const q = this.question.trim();
     if (!q || this.loading) return;
     this.question = '';
+    Haptics.impact({ style: ImpactStyle.Medium }).catch(() => {});
 
     if (this.agentMode) {
       await this.chatService.sendAgentMessage(q);

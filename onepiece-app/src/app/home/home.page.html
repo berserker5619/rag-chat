@@ -113,6 +113,10 @@
                   <ion-icon name="checkmark-circle-outline"></ion-icon>
                   Found: {{ (step.sources || []).join(', ') || 'results' }}
                 </span>
+                <span *ngIf="step.type === 'status'" class="step-status">
+                  <ion-icon name="hourglass-outline"></ion-icon>
+                  {{ step.content }}
+                </span>
               </div>
               <div *ngIf="msg.streaming && !msg.content" class="step-analyzing">
                 <span></span><span></span><span></span>
@@ -159,7 +163,7 @@
           <!-- Sources -->
           <div *ngIf="showSources && msg.sources?.length && !msg.streaming" class="sources">
             <ion-icon name="library-outline"></ion-icon>
-            <span *ngFor="let s of msg.sources" class="source-chip">{{ s }}</span>
+            <span *ngFor="let s of msg.sources" class="source-chip" (click)="copyMessage(s)" title="Tap to copy">{{ s }}</span>
           </div>
 
           <!-- Message actions -->

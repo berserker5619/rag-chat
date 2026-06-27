@@ -305,6 +305,28 @@ router.post(
   }
 );
 
+// ── GET /chat/session — restore history ────────────────────────────────────
+
+router.get('/session', (req, res) => {
+  const requestedId = req.headers['x-session-id'];
+  const session     = req.session;
+
+  // Only return history if the session ID matches (i.e. not expired/replaced)
+  if (!requestedId || req.sessionId !== requestedId || !session?.history?.length) {
+    return res.json({ messages: [] });
+  }
+
+  const messages = session.history.map((msg, idx) => ({
+    id       : `restored-${idx}`,
+    role     : msg.role,
+    content  : msg.content,
+    sources  : [],
+    timestamp: new Date().toISOString(),
+  }));
+
+  res.json({ messages });
+});
+
 // ── DELETE /chat/session — clear history ────────────────────────────────────
 
 router.delete('/session', (req, res) => {

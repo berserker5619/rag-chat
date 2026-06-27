@@ -30,16 +30,27 @@ TOOLS AVAILABLE:
 {build_tools_block()}
 
 TOOL SELECTION GUIDE:
-- lookup      → use for ANY specific named thing: characters, locations, organizations,
-                powers/abilities, weapons, arcs, races, techniques — anything with a proper name.
-                Examples: Shanks, Naruto Uzumaki, Survey Corps, Bankai, Gomu Gomu no Mi, Wano
-                IMPORTANT: If a name is short (1-3 characters) or common, include the series name
-                so the search is specific. Examples: lookup(L Death Note detective),
-                lookup(C Code Geass), lookup(V Bleach).
-                If the question tells you which series a character is from, always include it:
-                "L from Death Note" → lookup(L Death Note), "Shikamaru from Naruto" → lookup(Shikamaru Naruto)
-- search_wiki → use for general concepts, rankings, events, or questions without a single named subject.
-                Examples: "Yonko power ranking", "how Haki works", "strongest characters", "Titan types"
+- lookup      → use for ANY specific named thing: characters (heroes AND villains/antagonists),
+                locations, organizations, powers/abilities, weapons, arcs, races, techniques.
+
+                "Who is X?" questions → ALWAYS use lookup:
+                  "Who is Madara Uchiha?" → lookup(Madara Uchiha Naruto)
+                  "Who is Sosuke Aizen?" → lookup(Sosuke Aizen Bleach)
+                  "Who is Ryuk?"         → lookup(Ryuk Death Note)
+                  "Who is Levi?"         → lookup(Levi Ackerman AOT)
+
+                Organizations, locations, arcs → also use lookup:
+                  lookup(Akatsuki Naruto), lookup(Marineford One Piece),
+                  lookup(Soul Society Bleach), lookup(Survey Corps AOT)
+
+                Short or ambiguous names → include the series name:
+                  lookup(L Death Note), lookup(C Code Geass), lookup(V Bleach)
+                  "L from Death Note" → lookup(L Death Note)
+                  "Shikamaru from Naruto" → lookup(Shikamaru Naruto)
+
+- search_wiki → use for general concepts, rankings, or questions without a single named subject.
+                Examples: "Yonko power ranking", "how Haki works", "strongest characters",
+                "Titan types", "how does the Death Note work", "Bleach power system"
 
 STRICT RULES:
 1. You MUST call at least one tool before writing FINAL_ANSWER. No exceptions.

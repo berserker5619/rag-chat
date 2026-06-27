@@ -2,7 +2,7 @@ import { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId  : 'io.ionic.starter',
-  appName: 'One Piece AI',
+  appName: 'OtakuAI',
   webDir : 'www',
   server : {
     androidScheme  : 'https',
@@ -14,6 +14,16 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: true
+  },
+  plugins: {
+    SplashScreen: {
+      backgroundColor    : '#0a0a12',
+      showSpinner        : false,
+      splashFullScreen   : true,
+      splashImmersive    : true,
+      launchAutoHide     : true,
+      launchShowDuration : 1200,
+    }
   }
 };
 

@@ -6,7 +6,7 @@ import { environment } from '../../environments/environment';
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
 export interface AgentStep {
-    type    : 'thought' | 'action' | 'observation' | 'final_answer' | 'error';
+    type    : 'thought' | 'action' | 'observation' | 'final_answer' | 'error' | 'status';
     content ?: string;
     tool    ?: string;
     input   ?: string;
@@ -57,17 +57,19 @@ export class ChatService {
     private sessionId = '';
 
     // ── State ─────────────────────────────────────────────────────────────────
-    private messagesSubject  = new BehaviorSubject<Message[]>([]);
-    private loadingSubject   = new BehaviorSubject<boolean>(false);
-    private errorSubject     = new BehaviorSubject<string>('');
-    private agentModeSubject = new BehaviorSubject<boolean>(false);
-    private universeSubject  = new BehaviorSubject<Universe>('all');
+    private messagesSubject      = new BehaviorSubject<Message[]>([]);
+    private loadingSubject       = new BehaviorSubject<boolean>(false);
+    private errorSubject         = new BehaviorSubject<string>('');
+    private agentModeSubject     = new BehaviorSubject<boolean>(false);
+    private universeSubject      = new BehaviorSubject<Universe>('all');
+    private historyLoadedSubject = new BehaviorSubject<boolean>(false);
 
-    messages$  = this.messagesSubject.asObservable();
-    loading$   = this.loadingSubject.asObservable();
-    error$     = this.errorSubject.asObservable();
-    agentMode$ = this.agentModeSubject.asObservable();
-    universe$  = this.universeSubject.asObservable();
+    messages$      = this.messagesSubject.asObservable();
+    loading$       = this.loadingSubject.asObservable();
+    error$         = this.errorSubject.asObservable();
+    agentMode$     = this.agentModeSubject.asObservable();
+    universe$      = this.universeSubject.asObservable();
+    historyLoaded$ = this.historyLoadedSubject.asObservable();
 
     get isAgentMode(): boolean { return this.agentModeSubject.value; }
     get currentUniverse(): Universe { return this.universeSubject.value; }
@@ -78,10 +80,37 @@ export class ChatService {
 
     // ── Session management ────────────────────────────────────────────────────
 
-    private loadSession() {
+    private async loadSession() {
         this.sessionId = localStorage.getItem('sessionId') || '';
         const saved = localStorage.getItem('selectedUniverse') as Universe;
         if (saved) this.universeSubject.next(saved);
+        if (this.sessionId) {
+            await this.restoreHistory();
+        }
+        this.historyLoadedSubject.next(true);
+    }
+
+    private async restoreHistory(): Promise<void> {
+        try {
+            const res = await fetch(`${this.apiUrl}/chat/session`, {
+                headers: {
+                    'ngrok-skip-browser-warning': 'true',
+                    'x-session-id': this.sessionId
+                }
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.messages?.length > 0) {
+                this.messagesSubject.next(data.messages.map((m: any) => ({
+                    ...m, timestamp: new Date(m.timestamp)
+                })));
+            } else {
+                localStorage.removeItem('sessionId');
+                this.sessionId = '';
+            }
+        } catch {
+            // Server unreachable — fresh start
+        }
     }
 
     private saveSession(sessionId: string) {
@@ -285,6 +314,12 @@ export class ChatService {
                                 if ((step as any).type === 'answer_token') {
                                     answerContent += (step as any).token || '';
                                     this.updateLastMessage({ content: answerContent, streaming: true });
+                                    continue;
+                                }
+
+                                if (step.type === 'status') {
+                                    steps.push(step);
+                                    this.updateLastMessage({ agentSteps: [...steps], streaming: true });
                                     continue;
                                 }
 
