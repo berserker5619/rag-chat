@@ -354,6 +354,16 @@ $user-grad-to  : #ff0080;
   }
 }
 
+.star-active {
+  color : #ffd700;
+  filter: drop-shadow(0 0 4px #ffd700);
+}
+
+.neon-star {
+  color : #ffd700;
+  filter: drop-shadow(0 0 4px #ffd700);
+}
+
 .message-meta {
   display        : flex;
   justify-content: flex-end;

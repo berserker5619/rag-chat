@@ -16,9 +16,17 @@
           [class.neon-active]="agentMode">
         </ion-icon>
       </ion-button>
-<ion-button (click)="toggleSources()" fill="clear">
+      <ion-button (click)="showHistory()" fill="clear">
+        <ion-icon name="time-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
+      <ion-button (click)="showBookmarks()" fill="clear">
+        <ion-icon name="star-outline" class="toolbar-icon"
+          [class.neon-star]="chatService.bookmarks.length > 0">
+        </ion-icon>
+      </ion-button>
+      <ion-button (click)="toggleSources()" fill="clear">
         <ion-icon
-          [name]="showSources ? 'bookmark' : 'bookmark-outline'"
+          [name]="showSources ? 'eye-outline' : 'eye-off-outline'"
           class="toolbar-icon">
         </ion-icon>
       </ion-button>
@@ -169,6 +177,16 @@
           <!-- Message actions -->
           <div *ngIf="msg.content && !msg.streaming" class="message-actions">
             <span class="time">{{ formatTime(msg.timestamp) }}</span>
+            <ion-button fill="clear" size="small" (click)="shareMessage(msg.content)">
+              <ion-icon name="share-outline" slot="icon-only"></ion-icon>
+            </ion-button>
+            <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)"
+                        *ngIf="msg.role === 'assistant'">
+              <ion-icon slot="icon-only"
+                [name]="bookmarkedIds.has(msg.id) ? 'star' : 'star-outline'"
+                [class.star-active]="bookmarkedIds.has(msg.id)">
+              </ion-icon>
+            </ion-button>
             <ion-button fill="clear" size="small" (click)="copyMessage(msg.content)">
               <ion-icon name="copy-outline" slot="icon-only"></ion-icon>
             </ion-button>

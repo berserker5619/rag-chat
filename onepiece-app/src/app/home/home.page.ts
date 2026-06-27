@@ -6,20 +6,22 @@ import { Subscription }  from 'rxjs';
 import {
   IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
   IonContent, IonFooter, IonTextarea,
-  ToastController, AlertController
+  ToastController, AlertController, ActionSheetController
 } from '@ionic/angular/standalone';
 import { addIcons }      from 'ionicons';
 import {
-  statsChartOutline, bookmarkOutline, bookmark,
   trashOutline, libraryOutline, copyOutline,
   send, hourglassOutline,
   flash, flashOutline,
   chevronDownOutline, chevronUpOutline,
   searchOutline, bulbOutline, checkmarkCircleOutline,
-  arrowDownCircleOutline
+  arrowDownCircleOutline,
+  starOutline, star,
+  shareOutline, timeOutline,
+  eyeOutline, eyeOffOutline,
 } from 'ionicons/icons';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
-import { ChatService, Message, Universe } from '../services/chat.service';
+import { ChatService, Message, Universe, Bookmark } from '../services/chat.service';
 import { MarkdownPipe } from './markdown.pipe';
 
 interface UniverseOption {
@@ -46,13 +48,14 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('messageList') messageList!: ElementRef;
   @ViewChild('inputField')  inputField!: ElementRef;
 
-  messages         : Message[] = [];
-  loading          : boolean   = false;
-  question         : string    = '';
-  showSources      : boolean   = true;
-  agentMode        : boolean   = false;
-  selectedUniverse : Universe  = 'all';
-  showScrollFab    : boolean   = false;
+  messages         : Message[]  = [];
+  loading          : boolean    = false;
+  question         : string     = '';
+  showSources      : boolean    = true;
+  agentMode        : boolean    = false;
+  selectedUniverse : Universe   = 'all';
+  showScrollFab    : boolean    = false;
+  bookmarkedIds    : Set<string> = new Set();
 
   readonly maxLength = 500;
   get charCount(): number { return this.question.length; }
@@ -103,18 +106,21 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   private expandedSteps: Set<string>    = new Set();
 
   constructor(
-    public  chatService: ChatService,
-    private toastCtrl  : ToastController,
-    private alertCtrl  : AlertController,
+    public  chatService      : ChatService,
+    private toastCtrl        : ToastController,
+    private alertCtrl        : AlertController,
+    private actionSheetCtrl  : ActionSheetController,
   ) {
     addIcons({
-      statsChartOutline, bookmarkOutline, bookmark,
       trashOutline, libraryOutline, copyOutline,
       send, hourglassOutline,
       flash, flashOutline,
       chevronDownOutline, chevronUpOutline,
       searchOutline, bulbOutline, checkmarkCircleOutline,
-      arrowDownCircleOutline
+      arrowDownCircleOutline,
+      starOutline, star,
+      shareOutline, timeOutline,
+      eyeOutline, eyeOffOutline,
     });
   }
 
@@ -132,6 +138,9 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       }),
       this.chatService.historyLoaded$.subscribe(loaded => {
         if (loaded && this.messages.length === 0) this.showWelcome();
+      }),
+      this.chatService.bookmarks$.subscribe(bs => {
+        this.bookmarkedIds = new Set(bs.map(b => b.id));
       })
     );
   }
@@ -218,6 +227,62 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   countSearches(msg: Message): number {
     return (msg.agentSteps || []).filter(s => s.type === 'action').length;
+  }
+
+  toggleBookmark(msg: Message) {
+    this.chatService.toggleBookmark(msg);
+    const saved = this.bookmarkedIds.has(msg.id);
+    this.showToast(saved ? 'Removed from bookmarks' : 'Bookmarked!', 'medium', 1500);
+  }
+
+  async showBookmarks() {
+    const bm = this.chatService.bookmarks;
+    if (!bm.length) {
+      this.showToast('No bookmarks yet — tap ★ on any answer', 'medium');
+      return;
+    }
+    const sheet = await this.actionSheetCtrl.create({
+      header : `Bookmarks (${bm.length})`,
+      buttons: [
+        ...bm.map(b => ({
+          text   : `[${b.universe}] ${b.content.substring(0, 60)}…`,
+          handler: () => { this.copyMessage(b.content); }
+        })),
+        { text: 'Cancel', role: 'cancel' }
+      ]
+    });
+    await sheet.present();
+  }
+
+  async showHistory() {
+    const recent = this.chatService.recentQuestions;
+    if (!recent.length) {
+      this.showToast('No recent questions yet', 'medium');
+      return;
+    }
+    const sheet = await this.actionSheetCtrl.create({
+      header : 'Recent Questions',
+      buttons: [
+        ...recent.map(q => ({
+          text   : q.length > 58 ? q.substring(0, 58) + '…' : q,
+          handler: () => { this.question = q; }
+        })),
+        { text: 'Cancel', role: 'cancel' }
+      ]
+    });
+    await sheet.present();
+  }
+
+  async shareMessage(content: string) {
+    try {
+      if ((navigator as any).share) {
+        await (navigator as any).share({ text: content });
+      } else {
+        await this.copyMessage(content);
+      }
+    } catch {
+      await this.copyMessage(content);
+    }
   }
 
   onMessageListScroll(event: Event) {

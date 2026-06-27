@@ -49,6 +49,14 @@ export interface StatsResponse {
 
 export type Universe = 'all' | 'onepiece' | 'naruto' | 'bleach' | 'aot' | 'tokyoghoul' | 'deathnote';
 
+export interface Bookmark {
+    id       : string;
+    content  : string;
+    sources  : string[];
+    universe : Universe;
+    timestamp: string;
+}
+
 // ── Service ───────────────────────────────────────────────────────────────────
 
 @Injectable({ providedIn: 'root' })
@@ -63,6 +71,8 @@ export class ChatService {
     private agentModeSubject     = new BehaviorSubject<boolean>(false);
     private universeSubject      = new BehaviorSubject<Universe>('all');
     private historyLoadedSubject = new BehaviorSubject<boolean>(false);
+    private bookmarksSubject     = new BehaviorSubject<Bookmark[]>([]);
+    private recentSubject        = new BehaviorSubject<string[]>([]);
 
     messages$      = this.messagesSubject.asObservable();
     loading$       = this.loadingSubject.asObservable();
@@ -70,12 +80,18 @@ export class ChatService {
     agentMode$     = this.agentModeSubject.asObservable();
     universe$      = this.universeSubject.asObservable();
     historyLoaded$ = this.historyLoadedSubject.asObservable();
+    bookmarks$     = this.bookmarksSubject.asObservable();
+    recent$        = this.recentSubject.asObservable();
+
+    get bookmarks(): Bookmark[] { return this.bookmarksSubject.value; }
+    get recentQuestions(): string[] { return this.recentSubject.value; }
 
     get isAgentMode(): boolean { return this.agentModeSubject.value; }
     get currentUniverse(): Universe { return this.universeSubject.value; }
 
     constructor(private http: HttpClient) {
         this.loadSession();
+        this.loadPersisted();
     }
 
     // ── Session management ────────────────────────────────────────────────────
@@ -88,6 +104,43 @@ export class ChatService {
             await this.restoreHistory();
         }
         this.historyLoadedSubject.next(true);
+    }
+
+    private loadPersisted() {
+        try {
+            const b = JSON.parse(localStorage.getItem('bookmarks') || '[]');
+            this.bookmarksSubject.next(b);
+        } catch { }
+        try {
+            const r = JSON.parse(localStorage.getItem('recentQuestions') || '[]');
+            this.recentSubject.next(r);
+        } catch { }
+    }
+
+    toggleBookmark(msg: Message) {
+        const current = this.bookmarksSubject.value;
+        const idx     = current.findIndex(b => b.id === msg.id);
+        const updated = idx >= 0
+            ? current.filter((_, i) => i !== idx)
+            : [...current, {
+                id       : msg.id,
+                content  : msg.content,
+                sources  : msg.sources,
+                universe : this.universeSubject.value,
+                timestamp: new Date().toISOString(),
+              }];
+        this.bookmarksSubject.next(updated);
+        localStorage.setItem('bookmarks', JSON.stringify(updated));
+    }
+
+    isBookmarked(id: string): boolean {
+        return this.bookmarksSubject.value.some(b => b.id === id);
+    }
+
+    addRecent(question: string) {
+        const updated = [question, ...this.recentSubject.value.filter(q => q !== question)].slice(0, 10);
+        this.recentSubject.next(updated);
+        localStorage.setItem('recentQuestions', JSON.stringify(updated));
     }
 
     private async restoreHistory(): Promise<void> {
@@ -162,6 +215,7 @@ export class ChatService {
 
     async sendMessage(question: string): Promise<void> {
         if (!question.trim()) return;
+        this.addRecent(question.trim());
 
         this.errorSubject.next('');
         this.loadingSubject.next(true);
@@ -190,6 +244,7 @@ export class ChatService {
 
     async sendAgentMessage(question: string): Promise<void> {
         if (!question.trim()) return;
+        this.addRecent(question.trim());
 
         this.errorSubject.next('');
         this.loadingSubject.next(true);

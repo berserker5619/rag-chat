@@ -1,5 +1,6 @@
-import { Component }         from '@angular/core';
+import { Component } from '@angular/core';
 import { IonApp, IonRouterOutlet } from '@ionic/angular/standalone';
+import { StatusBar, Style } from '@capacitor/status-bar';
 
 @Component({
   selector  : 'app-root',
@@ -11,4 +12,9 @@ import { IonApp, IonRouterOutlet } from '@ionic/angular/standalone';
   standalone: true,
   imports   : [IonApp, IonRouterOutlet]
 })
-export class AppComponent {}
+export class AppComponent {
+  constructor() {
+    StatusBar.setBackgroundColor({ color: '#0a0a12' }).catch(() => {});
+    StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+  }
+}
