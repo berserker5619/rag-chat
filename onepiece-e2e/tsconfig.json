@@ -6,7 +6,7 @@
     "strict"          : true,
     "esModuleInterop" : true,
     "outDir"          : "./dist",
-    "types"           : ["node", "expect-webdriverio", "@wdio/mocha-framework"]
+    "types"           : ["node", "expect-webdriverio", "@wdio/globals", "@wdio/mocha-framework"]
   },
   "include": ["wdio.conf.ts", "test/**/*.ts"]
 }

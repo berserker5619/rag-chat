@@ -25,11 +25,10 @@ export class ChatPage {
   // Character counter — shown when input > 400 chars
   get charCounter()     { return $('.char-counter'); }
 
-  // Toolbar action buttons
-  // The ⋯ (ellipsis) button — matched by its icon name attribute
-  get moreButton()      { return $('ion-button ion-icon[name="ellipsis-horizontal-outline"]'); }
-  // The trash button — matched by its icon name attribute
-  get trashButton()     { return $('ion-button ion-icon[name="trash-outline"]'); }
+  // Toolbar action buttons — target the ion-button, not the icon inside it.
+  // Clicking the inner ion-icon is intercepted by the shadow DOM button element.
+  get moreButton()  { return $('//ion-toolbar//ion-button[.//ion-icon[@name="ellipsis-horizontal-outline"]]'); }
+  get trashButton() { return $('//ion-toolbar//ion-button[.//ion-icon[@name="trash-outline"]]'); }
 
   // Message UI
   get messageActions()  { return $('.message-actions'); }
@@ -45,15 +44,16 @@ export class ChatPage {
   // Bookmarks modal elements
   get bookmarkCard()    { return $('.bm-card'); }
   get bookmarkCards()   { return $$('.bm-card'); }
-  // Close button inside the bookmarks modal
-  get bookmarkClose()   { return $('ion-button ion-icon[name="close-outline"]'); }
+  // Close button inside the bookmarks modal — target ion-button, not the icon inside
+  get bookmarkClose()   { return $('//ion-modal//ion-button[.//ion-icon[@name="close-outline"]]'); }
 
   // Returns all universe chips
   get universeChips()   { return $$('.universe-chip'); }
 
   // Returns the chip matching a label (e.g. 'Naruto')
+  // Chips are <div class="universe-chip"> with a <span class="universe-label"> child.
   universeChip(label: string) {
-    return $(`//span[@class="universe-chip" or contains(@class,"universe-chip")][.//span[contains(text(),"${label}")]]`);
+    return $(`//div[contains(@class,"universe-chip")][.//span[contains(@class,"universe-label") and contains(text(),"${label}")]]`);
   }
 
   // Returns all non-streaming assistant messages (have rendered content)
@@ -83,8 +83,22 @@ export class ChatPage {
   async typeQuestion(text: string) {
     const input = await this.chatInput;
     await input.waitForDisplayed({ timeout: 10_000 });
-    await input.clearValue();
+    await this.clearInput();
     await input.setValue(text);
+  }
+
+  // clearValue() alone doesn't fire Angular's (input) event in the WebView.
+  // JS injection dispatches the event so Angular updates its model synchronously.
+  async clearInput() {
+    await driver.executeScript(
+      `const el = document.querySelector('ion-textarea textarea');
+       if (el) {
+         el.value = '';
+         el.dispatchEvent(new Event('input', { bubbles: true }));
+         el.dispatchEvent(new Event('change', { bubbles: true }));
+       }`,
+      []
+    );
   }
 
   async send() {
@@ -99,21 +113,41 @@ export class ChatPage {
   }
 
   async selectUniverse(label: string) {
+    await this.waitForToastsDismissed();
     const chip = await this.universeChip(label);
     await chip.waitForDisplayed({ timeout: 5_000 });
     await chip.click();
   }
 
-  /** Wait until at least one assistant message is visible (non-streaming). */
-  async waitForResponse(timeoutMs = 60_000) {
-    // Wait for streaming to finish — streaming messages have class 'streaming'
+  /** Wait until the count of completed assistant messages exceeds the given baseline. */
+  async waitForResponse(timeoutMs = 60_000, baselineCount = 0) {
     await driver.waitUntil(async () => {
       const msgs = await $$('.assistant-message:not(.streaming) .message-text');
-      return msgs.length > 0;
+      return msgs.length > baselineCount;
     }, { timeout: timeoutMs, interval: 1_000, timeoutMsg: 'No assistant response received' });
   }
 
+  /** Snapshot current completed assistant message count (call before sending). */
+  async assistantMessageCount(): Promise<number> {
+    const msgs = await $$('.assistant-message:not(.streaming) .message-text');
+    return msgs.length;
+  }
+
+  // Wait for all Ionic toasts to dismiss before proceeding.
+  // Toasts block clicks on elements underneath them.
+  async waitForToastsDismissed(timeoutMs = 5_000) {
+    await driver.waitUntil(async () => {
+      const toasts = await $$('ion-toast');
+      for (const t of toasts) {
+        const visible = await t.isDisplayed().catch(() => false);
+        if (visible) return false;
+      }
+      return true;
+    }, { timeout: timeoutMs, interval: 200, timeoutMsg: 'Toast did not dismiss in time' });
+  }
+
   async toggleAgentMode() {
+    await this.waitForToastsDismissed();
     await (await this.agentToggle).click();
   }
 }

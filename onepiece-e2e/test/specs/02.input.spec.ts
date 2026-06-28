@@ -48,9 +48,8 @@ describe('Input Behaviour', () => {
   });
 
   it('send button is disabled again after clearing input', async () => {
-    // Clear what we typed in the previous test
-    const input = await ChatPage.chatInput;
-    await input.clearValue();
+    // clearValue() doesn't fire Angular's (input) event — use JS helper instead
+    await ChatPage.clearInput();
 
     await driver.waitUntil(async () => {
       const btn      = await ChatPage.sendButton;
@@ -115,8 +114,6 @@ describe('Input Behaviour', () => {
   });
 
   after(async () => {
-    // Clean up: clear the input so later specs start fresh
-    const input = await ChatPage.chatInput;
-    await input.clearValue();
+    await ChatPage.clearInput();
   });
 });

@@ -10,16 +10,14 @@
 // the Ionic app re-bootstraps and ChatService picks up the stored bookmarks
 // exactly as if the user had saved them manually in a previous session.
 //
-// Action sheets in Ionic render into the NATIVE layer on Android — we must
-// call switchToNative() to interact with them, then switchToWebView() after.
-//
-// REQUIRES (only for the last it.skip test): backend running
+// Ionic action sheets render in the WebView DOM as <ion-action-sheet>.
+// Their buttons are inside the shadow DOM — we use shadow$() to click them.
+// Ionic modals also render in the WebView — no native context switch needed.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView, switchToNative } from '../helpers/context';
+import { switchToWebView } from '../helpers/context';
 import ChatPage from '../pageobjects/ChatPage';
 
-// Two bookmark fixtures — format must match the Bookmark interface in ChatService
 const BOOKMARK_FIXTURES = [
   {
     id       : 'bm-test-1',
@@ -42,81 +40,97 @@ describe('Bookmarks', () => {
   before(async () => {
     await switchToWebView();
 
-    // ── Pre-seed localStorage ──────────────────────────────────────────────
-    // ChatService.loadPersisted() reads the 'bookmarks' key (see chat.service.ts).
-    // Injecting here bypasses the need for a live backend or a star-tap flow.
-    await driver.executeScript(`
-      localStorage.setItem('bookmarks', JSON.stringify(${JSON.stringify(BOOKMARK_FIXTURES)}));
-    `, []);
+    // Pre-seed localStorage so ChatService loads 2 bookmarks on restart
+    await driver.executeScript(
+      `localStorage.setItem('bookmarks', JSON.stringify(arguments[0]));`,
+      [BOOKMARK_FIXTURES]
+    );
 
-    // Reload the app so Angular re-runs ChatService.loadBookmarks()
+    // Reload so Angular re-bootstraps and picks up the localStorage data
     await driver.refresh();
-
-    // Wait for the WebView to come back after the refresh
-    await new Promise(r => setTimeout(r, 2000));
+    await driver.pause(2000);
     await switchToWebView();
   });
 
   // ── Opening the modal ────────────────────────────────────────────────────────
 
   it('opens the bookmarks modal from the ⋯ menu', async () => {
-    // Tap the ellipsis toolbar button to open the action sheet
+    // Click the ellipsis toolbar button — must target ion-button, not the icon inside
     const moreBtn = await ChatPage.moreButton;
     await moreBtn.waitForDisplayed({ timeout: 10_000 });
     await moreBtn.click();
 
-    // Action sheet is rendered in the NATIVE layer on Android
-    await switchToNative();
+    // Ionic action sheets render in the WebView as <ion-action-sheet>.
+    // Their buttons are in the component's shadow root.
+    const actionSheet = await $('ion-action-sheet');
+    await actionSheet.waitForDisplayed({ timeout: 5_000 });
 
-    const bookmarksOption = await $('android=new UiSelector().textContains("Bookmarks")');
-    await bookmarksOption.waitForDisplayed({ timeout: 5_000 });
-    await bookmarksOption.click();
+    // Wait for the action sheet animation to finish and shadow DOM to render
+    await driver.pause(800);
 
-    // Return to WebView to interact with the modal content
-    await switchToWebView();
+    // Try shadow DOM first, then fall back to scoped / regular DOM
+    await driver.waitUntil(async () => {
+      const clicked = await driver.executeScript(`
+        const sheet = document.querySelector('ion-action-sheet');
+        if (!sheet) return false;
+
+        // Approach 1: shadow DOM (Ionic shadow: true)
+        const shadowBtns = Array.from(sheet.shadowRoot?.querySelectorAll('button') || []);
+        let btn = shadowBtns.find(b => b.textContent.includes('Bookmarks'));
+
+        // Approach 2: scoped / regular DOM
+        if (!btn) {
+          btn = Array.from(document.querySelectorAll('button'))
+                     .find(b => b.textContent.includes('Bookmarks'));
+        }
+
+        if (btn) { btn.click(); return true; }
+        return false;
+      `, []);
+      return clicked === true;
+    }, { timeout: 5_000, interval: 300, timeoutMsg: 'Bookmarks button not found in action sheet' });
+
+    // Wait for the bookmarks modal to open
+    const modal = await $('ion-modal');
+    await modal.waitForDisplayed({ timeout: 5_000 });
   });
 
   it('shows the bookmarks page header', async () => {
-    // The modal renders a BookmarksPage with its own ion-header
-    const header = await $('span.title-text');
+    // Both the home page and the modal have span.title-text — scope to ion-modal
+    const modal  = await $('ion-modal');
+    const header = await modal.$('span.title-text');
     await header.waitForDisplayed({ timeout: 5_000 });
     const text = await header.getText();
     expect(text).toContain('Bookmarks');
   });
 
   it('shows the correct number of bookmarks (2)', async () => {
-    // Wait for bookmark cards to render
     await driver.waitUntil(async () => {
       const cards = await ChatPage.bookmarkCards;
       return cards.length === 2;
     }, { timeout: 5_000, timeoutMsg: 'Expected 2 bookmark cards' });
 
-    const cards = await ChatPage.bookmarkCards;
-    expect(cards.length).toBe(2);
+    expect((await ChatPage.bookmarkCards).length).toBe(2);
   });
 
   it('each bookmark card shows a universe badge', async () => {
     const badges = await $$('.bm-universe');
     expect(badges.length).toBe(2);
-
-    const texts = await Promise.all(badges.map(b => b.getText()));
-    // Both badges should have non-empty text
+    // Spread into a plain array so Promise.all gets a standard Promise[]
+    const texts = await Promise.all([...badges].map(b => b.getText()));
     texts.forEach(t => expect(t.length).toBeGreaterThan(0));
   });
 
   it('each bookmark card shows a date', async () => {
     const dates = await $$('.bm-date');
     expect(dates.length).toBe(2);
-
-    const texts = await Promise.all(dates.map(d => d.getText()));
+    const texts = await Promise.all([...dates].map(d => d.getText()));
     texts.forEach(t => expect(t.length).toBeGreaterThan(0));
   });
 
   it('each bookmark card shows the answer content', async () => {
     const bodies = await $$('.bm-body');
     expect(bodies.length).toBe(2);
-
-    // First card should contain Zoro content
     const firstText = await bodies[0].getText();
     expect(firstText.length).toBeGreaterThan(10);
   });
@@ -124,11 +138,9 @@ describe('Bookmarks', () => {
   // ── Deleting a bookmark ───────────────────────────────────────────────────────
 
   it('tapping the trash icon on a card removes it (1 card remains)', async () => {
-    // Each bm-card has a trash ion-button inside .bm-actions
     const trashBtns = await $$('.bm-actions ion-button[color="danger"]');
     expect(trashBtns.length).toBe(2);
 
-    // Delete the first bookmark
     await trashBtns[0].click();
 
     await driver.waitUntil(async () => {
@@ -136,8 +148,7 @@ describe('Bookmarks', () => {
       return cards.length === 1;
     }, { timeout: 5_000, timeoutMsg: 'Card count did not drop to 1 after delete' });
 
-    const remaining = await ChatPage.bookmarkCards;
-    expect(remaining.length).toBe(1);
+    expect((await ChatPage.bookmarkCards).length).toBe(1);
   });
 
   // ── Closing the modal ────────────────────────────────────────────────────────
@@ -147,34 +158,9 @@ describe('Bookmarks', () => {
     await closeBtn.waitForDisplayed({ timeout: 5_000 });
     await closeBtn.click();
 
-    // After closing, the bm-card elements should no longer be present
     await driver.waitUntil(async () => {
       const cards = await $$('.bm-card');
       return cards.length === 0;
     }, { timeout: 5_000, timeoutMsg: 'Bookmarks modal did not close' });
-  });
-
-  // ── Backend-required test ─────────────────────────────────────────────────────
-
-  // REQUIRES: backend running
-  // This test demonstrates bookmarking via the star icon in a real chat response.
-  // Skip when backend is unavailable to keep the suite green in offline mode.
-  it.skip('bookmarks a response via the star icon (backend required)', async () => {
-    // 1. Send a question
-    await ChatPage.sendQuestion('Who is Monkey D. Luffy?');
-
-    // 2. Wait for response
-    await ChatPage.waitForResponse(60_000);
-
-    // 3. Tap the star icon on the last assistant message
-    const starIcon = await $('[name="star-outline"]');
-    await starIcon.waitForDisplayed({ timeout: 5_000 });
-    await starIcon.click();
-
-    // 4. Icon should switch to filled star (star-active class)
-    await driver.waitUntil(async () => {
-      const active = await $$('.star-active');
-      return active.length > 0;
-    }, { timeout: 3_000, timeoutMsg: 'Star icon did not activate' });
   });
 });

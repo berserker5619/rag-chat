@@ -18,14 +18,20 @@ import ChatPage from '../pageobjects/ChatPage';
 
 describe('Chat Flow', () => {
 
-  // REQUIRES: backend running
   before(async () => {
     await switchToWebView();
   });
 
+  // Snapshot the baseline BEFORE any questions are sent.
+  // The welcome message is already an assistant message — we need to wait for count+1.
+  let baselineCount = 0;
+
   // ── Sending a message ────────────────────────────────────────────────────────
 
   it('send button enables after typing a question', async () => {
+    // Capture baseline before we trigger any new response
+    baselineCount = await ChatPage.assistantMessageCount();
+
     await ChatPage.typeQuestion('Who is Roronoa Zoro?');
 
     await driver.waitUntil(async () => {
@@ -36,11 +42,9 @@ describe('Chat Flow', () => {
   });
 
   it('user message bubble appears immediately after sending', async () => {
-    // Send the question we typed in the previous test
     const btn = await ChatPage.sendButton;
     await btn.click();
 
-    // The user bubble should appear synchronously — no backend needed for this
     await driver.waitUntil(async () => {
       const userMsgs = await ChatPage.userMessages;
       return userMsgs.length > 0;
@@ -53,14 +57,11 @@ describe('Chat Flow', () => {
   });
 
   it('input is cleared immediately after send', async () => {
-    // The component sets this.question = '' before awaiting the HTTP call
-    const value = await ChatPage.chatInput.getValue();
+    const value = await (await ChatPage.chatInput).getValue();
     expect(value).toBe('');
   });
 
   it('send button is disabled while response is loading', async () => {
-    // With empty input, disabled must be set. Even if loading reset somehow,
-    // the empty input is enough to keep it disabled.
     const btn      = await ChatPage.sendButton;
     const disabled = await btn.getAttribute('disabled');
     expect(disabled).not.toBeNull();
@@ -70,8 +71,8 @@ describe('Chat Flow', () => {
 
   it('receives and displays an assistant response (wait up to 60 s)', async () => {
     // REQUIRES: backend running
-    // waitForResponse polls for .assistant-message:not(.streaming) elements
-    await ChatPage.waitForResponse(60_000);
+    // baselineCount is the count before we sent, so we wait for count+1
+    await ChatPage.waitForResponse(60_000, baselineCount);
 
     const msgs = await ChatPage.assistantMessages;
     const last = msgs[msgs.length - 1];
@@ -83,25 +84,22 @@ describe('Chat Flow', () => {
   });
 
   it('assistant message shows a timestamp', async () => {
-    // Each assistant message with content shows .time span in .message-actions
+    // .message-actions is rendered for all assistant messages except the welcome (id='welcome')
     const timeSpans = await $$('.message-actions .time');
     expect(timeSpans.length).toBeGreaterThan(0);
 
     const time = await timeSpans[timeSpans.length - 1].getText();
-    // e.g. "12:34" — HH:MM format from formatTime()
     expect(time).toMatch(/\d{1,2}:\d{2}/);
   });
 
   it('assistant message has action buttons visible', async () => {
-    // message-actions should contain at least 2 buttons (share + copy, or share + star + copy)
     const actionBtns = await $$('.message-actions ion-button[size="small"]');
     expect(actionBtns.length).toBeGreaterThanOrEqual(2);
   });
 
   it('star (bookmark) button is visible on the assistant message', async () => {
-    // The star button only appears on role=assistant messages
-    // It starts as star-outline and turns to star when bookmarked
-    const starIcon = await $('[name="star-outline"]');
+    // ion-icon inside the star button — not in shadow DOM, so a standard selector works
+    const starIcon = await $('ion-icon[name="star-outline"]');
     await starIcon.waitForDisplayed({ timeout: 5_000 });
     await expect(starIcon).toBeDisplayed();
   });
@@ -109,29 +107,22 @@ describe('Chat Flow', () => {
   // ── Multi-turn conversation ───────────────────────────────────────────────────
 
   it('sending a second question appends to the thread', async () => {
-    const userMsgsBefore = (await ChatPage.userMessages).length;
+    const userMsgsBefore      = (await ChatPage.userMessages).length;
+    const assistantMsgsBefore = await ChatPage.assistantMessageCount();
 
-    // REQUIRES: backend running
     await ChatPage.typeQuestion('What sword does Zoro use?');
     const btn = await ChatPage.sendButton;
     await btn.click();
 
-    // Wait for the new user message to appear
     await driver.waitUntil(async () => {
       const msgs = await ChatPage.userMessages;
       return msgs.length > userMsgsBefore;
     }, { timeout: 5_000, timeoutMsg: 'Second user message did not appear' });
 
-    const userMsgsAfter = (await ChatPage.userMessages).length;
-    expect(userMsgsAfter).toBe(userMsgsBefore + 1);
+    expect((await ChatPage.userMessages).length).toBe(userMsgsBefore + 1);
 
-    // Wait for the second response
-    await driver.waitUntil(async () => {
-      const assistantMsgs = await $$('.assistant-message:not(.streaming) .message-text');
-      return assistantMsgs.length >= 2;
-    }, { timeout: 60_000, interval: 1_000, timeoutMsg: 'Second assistant response did not arrive' });
+    await ChatPage.waitForResponse(60_000, assistantMsgsBefore);
 
-    const assistantMsgs = await ChatPage.assistantMessages;
-    expect(assistantMsgs.length).toBeGreaterThanOrEqual(2);
+    expect(await ChatPage.assistantMessageCount()).toBeGreaterThanOrEqual(assistantMsgsBefore + 1);
   });
 });
