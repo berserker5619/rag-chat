@@ -26,20 +26,21 @@ describe('App Launch', () => {
 
   it('renders all 7 universe selector chips', async () => {
     const chips = await ChatPage.universeChips;
-    // All universe, One Piece, Naruto, Bleach, AOT, Tokyo Ghoul, Death Note
+    // All, One Piece, Naruto, Bleach, AOT, Tokyo Ghoul, Death Note
     expect(chips.length).toBe(7);
   });
 
   it('shows the "All" chip as active by default', async () => {
+    // The first chip is always "All" — it should carry universe-active class
     const allChip = await ChatPage.universeChips[0];
-    const classes  = await allChip.getAttribute('class');
+    const classes = await allChip.getAttribute('class');
     expect(classes).toContain('universe-active');
   });
 
   it('shows the welcome message or empty state on first launch', async () => {
-    // Fresh install: app shows a welcome assistant message (not the empty-state div)
-    // because showWelcome() fires after history loads with no session.
-    // Either the welcome message OR the empty-state chips must be present.
+    // Fresh install: showWelcome() fires after history loads with no session,
+    // so we'll see an assistant bubble. On repeated runs with noReset:true
+    // the empty-state div may be present instead. Either is valid.
     const welcomeMsg = await $('.assistant-message');
     const emptyState = await $('.empty-state');
     const hasWelcome = await welcomeMsg.isDisplayed().catch(() => false);
@@ -54,9 +55,25 @@ describe('App Launch', () => {
 
   it('send button is disabled when input is empty', async () => {
     // Ionic web components set the 'disabled' attribute on the custom element,
-    // not on the inner shadow-DOM button — so check getAttribute instead of isEnabled()
+    // not on the inner shadow-DOM button — so we check getAttribute, not isEnabled()
     const btn      = await ChatPage.sendButton;
     const disabled = await btn.getAttribute('disabled');
-    expect(disabled).not.toBeNull(); // null means attribute absent = enabled
+    // disabled attribute present means the button is disabled
+    expect(disabled).not.toBeNull();
+  });
+
+  it('shows the agent-toggle button in the toolbar', async () => {
+    // The flash/flash-outline icon button that triggers agent mode
+    await expect(ChatPage.agentToggle).toBeDisplayed();
+  });
+
+  it('shows the more (⋯) button in the toolbar', async () => {
+    // The ellipsis button that opens the action sheet menu
+    await expect(ChatPage.moreButton).toBeDisplayed();
+  });
+
+  it('shows the trash button in the toolbar', async () => {
+    // The trash button that clears the chat history
+    await expect(ChatPage.trashButton).toBeDisplayed();
   });
 });

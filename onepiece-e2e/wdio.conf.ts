@@ -50,6 +50,9 @@ export const config: Options.Testrunner = {
 
     // false = reinstall app fresh on each run (clean state)
     // true  = keep existing app data (faster but state bleeds between runs)
+    // TIP: Set to true during active test development for faster reruns —
+    // the app will not be reinstalled and localStorage persists between runs.
+    // Reset to false for CI or when you want a guaranteed clean slate.
     'appium:noReset': false,
 
     // Auto-grant camera/storage/etc permissions — no popup interruptions

@@ -13,13 +13,40 @@ export class ChatPage {
   get title()           { return $('span.title-text'); }
   get emptyState()      { return $('.empty-state'); }
   get emptyIcon()       { return $('.empty-icon'); }
+  get emptySub()        { return $('.empty-sub'); }
   get messageList()     { return $('.message-list'); }
   get chatInput()       { return $('ion-textarea textarea'); }
   get sendButton()      { return $('.send-button'); }
+
+  // Agent mode controls
   get agentToggle()     { return $('.agent-toggle'); }
   get agentBar()        { return $('.agent-bar'); }
-  get moreButton()      { return $('ion-button[fill="clear"]:nth-child(2)'); }
+
+  // Character counter — shown when input > 400 chars
+  get charCounter()     { return $('.char-counter'); }
+
+  // Toolbar action buttons
+  // The ⋯ (ellipsis) button — matched by its icon name attribute
+  get moreButton()      { return $('ion-button ion-icon[name="ellipsis-horizontal-outline"]'); }
+  // The trash button — matched by its icon name attribute
+  get trashButton()     { return $('ion-button ion-icon[name="trash-outline"]'); }
+
+  // Message UI
+  get messageActions()  { return $('.message-actions'); }
+  get sources()         { return $('.sources'); }
+  get sourceChips()     { return $$('.source-chip'); }
+
+  // Network/state banners
+  get offlineBanner()   { return $('.offline-banner'); }
+
+  // Scroll-to-bottom FAB
   get scrollFab()       { return $('.scroll-fab'); }
+
+  // Bookmarks modal elements
+  get bookmarkCard()    { return $('.bm-card'); }
+  get bookmarkCards()   { return $$('.bm-card'); }
+  // Close button inside the bookmarks modal
+  get bookmarkClose()   { return $('ion-button ion-icon[name="close-outline"]'); }
 
   // Returns all universe chips
   get universeChips()   { return $$('.universe-chip'); }
@@ -29,19 +56,27 @@ export class ChatPage {
     return $(`//span[@class="universe-chip" or contains(@class,"universe-chip")][.//span[contains(text(),"${label}")]]`);
   }
 
-  // Returns all assistant messages
+  // Returns all non-streaming assistant messages (have rendered content)
   get assistantMessages() { return $$('.assistant-message .message-text'); }
 
   // Returns all user messages
   get userMessages() { return $$('.user-message .message-text'); }
 
-  // Star/bookmark button on a specific message (by index, 0 = first)
+  // Star/bookmark button on a specific message (by index, 0 = first assistant message)
+  // Layout is: share | star | copy → index * 3 + 1
   bookmarkButton(index = 0) {
     return $$('.message-actions ion-button[size="small"]')[index * 3 + 1];
   }
 
-  // Empty state suggestion chips
+  // Empty state suggestion chips (shown before any messages)
   get suggestionChips() { return $$('.chip'); }
+
+  // Action sheet button matched by visible text (partial match).
+  // IMPORTANT: Action sheet elements live in the NATIVE layer on Android —
+  // call switchToNative() before using this selector, then switchToWebView() after.
+  actionSheetButton(text: string) {
+    return $('button.action-sheet-button*=' + text);
+  }
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
