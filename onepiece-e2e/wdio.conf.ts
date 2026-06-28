@@ -61,6 +61,11 @@ export const config: Options.Testrunner = {
 
     // How long to wait for the app to launch (ms)
     'appium:newCommandTimeout': 120000,
+
+    // ── Emulator config ─────────────────────────────────────────────────────
+    // Comment these out when running on a real physical device.
+    'appium:avd'            : 'Pixel_9_Pro', // name from: emulator -list-avds
+    'appium:avdLaunchTimeout': 120000,        // emulators are slower to boot
   }],
 
   // ── Logging ───────────────────────────────────────────────────────────────
