@@ -89,9 +89,34 @@ export class ChatService {
     get isAgentMode(): boolean { return this.agentModeSubject.value; }
     get currentUniverse(): Universe { return this.universeSubject.value; }
 
+    // ── Time-rotating API key (HMAC-SHA256 of secret + current hour) ──────────
+    private currentApiKey = '';
+    private keyTimer: any;
+
     constructor(private http: HttpClient) {
+        this.refreshApiKey();
         this.loadSession();
         this.loadPersisted();
+    }
+
+    private async refreshApiKey(): Promise<void> {
+        const secret  = environment.apiSecret;
+        const hour    = Math.floor(Date.now() / 3_600_000);
+        const encoder = new TextEncoder();
+        const key     = await crypto.subtle.importKey(
+            'raw', encoder.encode(secret),
+            { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+        );
+        const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(String(hour)));
+        this.currentApiKey = Array.from(new Uint8Array(sig))
+            .map(b => b.toString(16).padStart(2, '0'))
+            .join('')
+            .slice(0, 32);
+
+        // Schedule next refresh at the top of the next hour
+        const msUntilNextHour = 3_600_000 - (Date.now() % 3_600_000);
+        clearTimeout(this.keyTimer);
+        this.keyTimer = setTimeout(() => this.refreshApiKey(), msUntilNextHour);
     }
 
     // ── Session management ────────────────────────────────────────────────────
@@ -154,7 +179,8 @@ export class ChatService {
             const res = await fetch(`${this.apiUrl}/chat/session`, {
                 headers: {
                     'ngrok-skip-browser-warning': 'true',
-                    'x-session-id': this.sessionId
+                    'x-api-key'                 : this.currentApiKey,
+                    'x-session-id'              : this.sessionId,
                 }
             });
             if (!res.ok) return;
@@ -181,7 +207,8 @@ export class ChatService {
         const headers: any = {
             'Content-Type'               : 'application/json',
             'ngrok-skip-browser-warning' : 'true',
-            'Access-Control-Allow-Origin': '*'
+            'Access-Control-Allow-Origin': '*',
+            'x-api-key'                  : this.currentApiKey,
         };
         if (this.sessionId) headers['x-session-id'] = this.sessionId;
         return new HttpHeaders(headers);
@@ -204,9 +231,12 @@ export class ChatService {
         return Math.random().toString(36).substring(2, 9);
     }
 
+    private readonly MAX_MESSAGES = 50;
+
     private addMessage(message: Message) {
         const current = this.messagesSubject.value;
-        this.messagesSubject.next([...current, message]);
+        const next    = [...current, message];
+        this.messagesSubject.next(next.length > this.MAX_MESSAGES ? next.slice(-this.MAX_MESSAGES) : next);
     }
 
     private updateLastMessage(update: Partial<Message>) {
@@ -286,6 +316,7 @@ export class ChatService {
                 headers: {
                     'Content-Type'              : 'application/json',
                     'ngrok-skip-browser-warning': 'true',
+                    'x-api-key'                 : this.currentApiKey,
                     ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
                 },
                 body: JSON.stringify({ question, universe })
@@ -346,6 +377,7 @@ export class ChatService {
                 headers: {
                     'Content-Type'              : 'application/json',
                     'ngrok-skip-browser-warning': 'true',
+                    'x-api-key'                 : this.currentApiKey,
                     ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
                 },
                 body: JSON.stringify({ question, universe })

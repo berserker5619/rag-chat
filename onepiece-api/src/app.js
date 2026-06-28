@@ -53,6 +53,7 @@ app.use(cors({
     'Authorization',
     'x-session-id',
     'x-request-id',
+    'x-api-key',
     'ngrok-skip-browser-warning',
     'Access-Control-Allow-Origin'
   ],
@@ -98,6 +99,27 @@ app.use(rateLimit({
     message: 'Rate limit exceeded — please wait before trying again'
   }
 }));
+
+// ── Time-rotating API key guard ─────────────────────────────────────────────
+// Key = HMAC-SHA256(APP_SECRET, currentHour). Rotates every hour automatically.
+// Both BFF and app derive the same key independently — no server roundtrip needed.
+const { createHmac } = require('crypto');
+
+const APP_SECRET = process.env.APP_SECRET;
+if (!APP_SECRET) console.warn('[warn] APP_SECRET not set — /chat is unprotected');
+
+function deriveKey(hourOffset = 0) {
+  const hour = Math.floor(Date.now() / 3_600_000) + hourOffset;
+  return createHmac('sha256', APP_SECRET).update(String(hour)).digest('hex').slice(0, 32);
+}
+
+app.use('/chat', (req, res, next) => {
+  if (!APP_SECRET) return next();
+  const incoming = req.headers['x-api-key'];
+  // Accept current hour and previous hour to handle rotation boundary edge cases
+  if (incoming === deriveKey(0) || incoming === deriveKey(-1)) return next();
+  res.status(401).json({ error: 'Unauthorized' });
+});
 
 // ── Session ─────────────────────────────────────────────────────────────────
 app.use(sessionMiddleware);
