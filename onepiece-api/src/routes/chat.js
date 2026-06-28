@@ -238,6 +238,33 @@ router.post(
   }
 );
 
+// ── POST /agent — agent (non-streaming) ───────────────────────────────────
+
+router.post(
+  '/agent',
+  validateQuestion,
+  async (req, res) => {
+    const requestId = uuidv4().substring(0, 8);
+    const { question, universe = 'all' } = req.body;
+    const sessionId = req.sessionId;
+    const session   = req.session;
+
+    console.log(`[${requestId}] Agent | Session: ${sessionId} | Universe: ${universe} | Q: "${question.substring(0, 60)}"`);
+
+    try {
+      const response = await rag.agentChat(question, session?.history || [], universe);
+      if (session && response.answer) {
+        store.addMessage(sessionId, question, response.answer);
+      }
+      res.setHeader('x-session-id', sessionId);
+      return res.json(response);
+    } catch (err) {
+      console.error(`[${requestId}] Agent error: ${err.message}`);
+      return res.status(503).json({ error: 'Agent unavailable', message: err.message });
+    }
+  }
+);
+
 // ── POST /agent/stream — agent SSE ─────────────────────────────────────────
 
 router.post(

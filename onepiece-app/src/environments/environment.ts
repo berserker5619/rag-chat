@@ -4,7 +4,7 @@
 
 export const environment = {
   production: false,
-  apiUrl    : 'http://localhost:3000',
+  apiUrl    : 'https://precisely-nearby-foal.ngrok-free.app',
   apiSecret : 'otakuai_super_secret_change_me_please'
 };
 

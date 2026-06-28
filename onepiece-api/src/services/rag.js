@@ -80,6 +80,15 @@ const chatStream = async (question, history = [], universe = 'all') => {
   return response.data;
 };
 
+// ── Agent (non-streaming) ────────────────────────────────────────────────────
+
+const agentChat = async (question, history = [], universe = 'all') => {
+  const response = await ragClient.post('/agent', { question, history, universe }, {
+    timeout: 600000
+  });
+  return response.data;
+};
+
 // ── Agent stream ────────────────────────────────────────────────────────────
 
 const agentStream = async (question, history = [], universe = 'all') => {
@@ -90,4 +99,4 @@ const agentStream = async (question, history = [], universe = 'all') => {
   return response.data;
 };
 
-module.exports = { health, healthDeep, stats, chat, chatStream, agentStream };
+module.exports = { health, healthDeep, stats, chat, chatStream, agentChat, agentStream };

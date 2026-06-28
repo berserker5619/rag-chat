@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable, BehaviorSubject } from 'rxjs';
+import { Observable, BehaviorSubject, firstValueFrom } from 'rxjs';
+import { timeout } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
@@ -266,7 +267,7 @@ export class ChatService {
         });
 
         try {
-            await this.streamResponse(question);
+            await this.chatRequest(question);
         } catch (err: any) {
             const msg = err.message || 'Request failed';
             this.updateLastMessage({ content: `Error: ${msg}`, streaming: false });
@@ -296,7 +297,7 @@ export class ChatService {
         });
 
         try {
-            await this.agentStreamResponse(question);
+            await this.agentRequest(question);
         } catch (err: any) {
             const msg = err.message || 'Agent request failed';
             this.updateLastMessage({ content: `Agent error: ${msg}`, streaming: false });
@@ -306,147 +307,47 @@ export class ChatService {
         }
     }
 
-    // ── Stream chat response ──────────────────────────────────────────────────
+    // ── Non-streaming chat request ────────────────────────────────────────────
 
-    private streamResponse(question: string): Promise<void> {
+    private chatRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
-        return new Promise((resolve, reject) => {
-            fetch(`${this.apiUrl}/chat/stream`, {
-                method : 'POST',
-                headers: {
-                    'Content-Type'              : 'application/json',
-                    'ngrok-skip-browser-warning': 'true',
-                    'x-api-key'                 : this.currentApiKey,
-                    ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
-                },
-                body: JSON.stringify({ question, universe })
-            })
-            .then(response => {
-                const sid = response.headers.get('x-session-id');
-                if (sid) this.saveSession(sid);
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-                const reader  = response.body!.getReader();
-                const decoder = new TextDecoder();
-                let buffer  = '';
-                let sources : string[] = [];
-                let content = '';
-
-                const read = (): Promise<void> =>
-                    reader.read().then(({ done, value }) => {
-                        if (done) { resolve(); return; }
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split('\n');
-                        buffer = lines.pop() || '';
-
-                        for (const line of lines) {
-                            if (!line.startsWith('data: ')) continue;
-                            try {
-                                const data: StreamChunk = JSON.parse(line.slice(6));
-                                if (data.type === 'sources' && data.sources) sources = data.sources;
-                                if (data.type === 'token' && data.token) {
-                                    content += data.token;
-                                    this.updateLastMessage({ content, sources, streaming: true });
-                                }
-                                if (data.type === 'done') {
-                                    this.updateLastMessage({ content, sources, streaming: false });
-                                    resolve(); return;
-                                }
-                                if (data.type === 'error') {
-                                    reject(new Error(data.message || 'Stream error')); return;
-                                }
-                            } catch { }
-                        }
-                        return read();
-                    });
-
-                return read();
-            })
-            .catch(reject);
+        return firstValueFrom(
+            this.http.post<ChatResponse>(
+                `${this.apiUrl}/chat`,
+                { question, universe },
+                { headers: this.getHeaders(), observe: 'response' }
+            ).pipe(timeout(120000))
+        ).then(res => {
+            const sid = res.headers.get('x-session-id');
+            if (sid) this.saveSession(sid);
+            this.updateLastMessage({
+                content  : res.body?.answer || '',
+                sources  : res.body?.sources || [],
+                streaming: false
+            });
         });
     }
 
-    // ── Stream agent response ─────────────────────────────────────────────────
+    // ── Non-streaming agent request ───────────────────────────────────────────
 
-    private agentStreamResponse(question: string): Promise<void> {
+    private agentRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
-        return new Promise((resolve, reject) => {
-            fetch(`${this.apiUrl}/chat/agent/stream`, {
-                method : 'POST',
-                headers: {
-                    'Content-Type'              : 'application/json',
-                    'ngrok-skip-browser-warning': 'true',
-                    'x-api-key'                 : this.currentApiKey,
-                    ...(this.sessionId ? { 'x-session-id': this.sessionId } : {})
-                },
-                body: JSON.stringify({ question, universe })
-            })
-            .then(response => {
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-                const reader  = response.body!.getReader();
-                const decoder = new TextDecoder();
-                let buffer = '';
-                let steps: AgentStep[] = [];
-                let answerContent = '';
-
-                const read = (): Promise<void> =>
-                    reader.read().then(({ done, value }) => {
-                        if (done) { resolve(); return; }
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const lines = buffer.split('\n');
-                        buffer = lines.pop() || '';
-
-                        for (const line of lines) {
-                            if (!line.startsWith('data: ')) continue;
-                            try {
-                                const step: AgentStep = JSON.parse(line.slice(6));
-
-                                if ((step as any).type === 'answer_token') {
-                                    answerContent += (step as any).token || '';
-                                    this.updateLastMessage({ content: answerContent, streaming: true });
-                                    continue;
-                                }
-
-                                if (step.type === 'status') {
-                                    steps.push(step);
-                                    this.updateLastMessage({ agentSteps: [...steps], streaming: true });
-                                    continue;
-                                }
-
-                                if (step.type === 'final_answer') {
-                                    steps.push(step);
-                                    this.updateLastMessage({
-                                        content: answerContent || step.content || '',
-                                        sources: step.sources || [],
-                                        streaming: false,
-                                        agentSteps: [...steps]
-                                    });
-                                    resolve(); return;
-                                }
-
-                                if (step.type === 'error') {
-                                    this.updateLastMessage({
-                                        content: step.content || 'Agent error',
-                                        streaming: false,
-                                        agentSteps: [...steps]
-                                    });
-                                    resolve(); return;
-                                }
-
-                                steps.push(step);
-                                this.updateLastMessage({ agentSteps: [...steps], streaming: true });
-
-                            } catch { }
-                        }
-                        return read();
-                    });
-
-                return read();
-            })
-            .catch(reject);
+        return firstValueFrom(
+            this.http.post<any>(
+                `${this.apiUrl}/chat/agent`,
+                { question, universe },
+                { headers: this.getHeaders(), observe: 'response' }
+            ).pipe(timeout(600000))
+        ).then(res => {
+            const steps: AgentStep[] = (res.body?.steps || []).filter((s: AgentStep) =>
+                ['thought','action','observation','final_answer'].includes(s.type)
+            );
+            this.updateLastMessage({
+                content   : res.body?.answer || '',
+                sources   : res.body?.sources || [],
+                streaming : false,
+                agentSteps: steps
+            });
         });
     }
 
