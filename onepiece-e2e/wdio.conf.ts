@@ -45,7 +45,7 @@ export const config: Options.Testrunner = {
     'appium:app': path.resolve(__dirname, '../otakuai-debug.apk'),
 
     // Must match capacitor.config.ts → appId
-    'appium:appPackage' : 'io.ionic.starter',
+    'appium:appPackage' : 'com.otakuai.app',
     'appium:appActivity': 'io.ionic.starter.MainActivity',
 
     // false = reinstall app fresh on each run (clean state)

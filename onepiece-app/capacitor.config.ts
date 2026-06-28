@@ -1,7 +1,7 @@
 import { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId  : 'io.ionic.starter',
+  appId  : 'com.otakuai.app',
   appName: 'OtakuAI',
   webDir : 'www',
   server : {
