@@ -6,7 +6,7 @@ import { Subscription }  from 'rxjs';
 import {
   IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
   IonContent, IonFooter, IonTextarea,
-  ToastController, AlertController, ActionSheetController
+  ToastController, AlertController, ActionSheetController, ModalController
 } from '@ionic/angular/standalone';
 import { addIcons }      from 'ionicons';
 import {
@@ -20,11 +20,13 @@ import {
   shareOutline, timeOutline,
   eyeOutline, eyeOffOutline,
   ellipsisHorizontalOutline,
+  cloudOfflineOutline,
 } from 'ionicons/icons';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Share } from '@capacitor/share';
 import { ChatService, Message, Universe, Bookmark } from '../services/chat.service';
 import { MarkdownPipe } from './markdown.pipe';
+import { BookmarksPage } from '../bookmarks/bookmarks.page';
 
 interface UniverseOption {
   key    : Universe;
@@ -58,6 +60,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   selectedUniverse : Universe   = 'all';
   showScrollFab    : boolean    = false;
   bookmarkedIds    : Set<string> = new Set();
+  serverOffline    : boolean    = false;
 
   readonly maxLength = 500;
   get charCount(): number { return this.question.length; }
@@ -112,6 +115,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     private toastCtrl        : ToastController,
     private alertCtrl        : AlertController,
     private actionSheetCtrl  : ActionSheetController,
+    private modalCtrl        : ModalController,
   ) {
     addIcons({
       trashOutline, libraryOutline, copyOutline,
@@ -124,6 +128,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       shareOutline, timeOutline,
       eyeOutline, eyeOffOutline,
       ellipsisHorizontalOutline,
+      cloudOfflineOutline,
     });
   }
 
@@ -137,7 +142,12 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       this.chatService.agentMode$.subscribe(a => this.agentMode = a),
       this.chatService.universe$.subscribe(u => this.selectedUniverse = u),
       this.chatService.error$.subscribe(e => {
-        if (e) this.showToast(e, 'danger');
+        if (e) {
+          this.serverOffline = e.includes('Failed to fetch') || e.includes('NetworkError') || e.includes('ERR_');
+          this.showToast(e, 'danger');
+        } else {
+          this.serverOffline = false;
+        }
       }),
       this.chatService.historyLoaded$.subscribe(loaded => {
         if (loaded && this.messages.length === 0) this.showWelcome();
@@ -249,7 +259,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
         {
           text   : `Bookmarks${this.chatService.bookmarks.length ? ' (' + this.chatService.bookmarks.length + ')' : ''}`,
           icon   : 'star-outline',
-          handler: () => this.showBookmarks()
+          handler: () => this.openBookmarks()
         },
         {
           text   : this.showSources ? 'Hide Sources' : 'Show Sources',
@@ -262,23 +272,14 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     await sheet.present();
   }
 
-  async showBookmarks() {
-    const bm = this.chatService.bookmarks;
-    if (!bm.length) {
-      this.showToast('No bookmarks yet — tap ★ on any answer', 'medium');
-      return;
-    }
-    const sheet = await this.actionSheetCtrl.create({
-      header : `Bookmarks (${bm.length})`,
-      buttons: [
-        ...bm.map(b => ({
-          text   : `[${b.universe}] ${b.content.substring(0, 60)}…`,
-          handler: () => { this.copyMessage(b.content); }
-        })),
-        { text: 'Cancel', role: 'cancel' }
-      ]
+  async openBookmarks() {
+    const modal = await this.modalCtrl.create({
+      component         : BookmarksPage,
+      breakpoints       : [0, 1],
+      initialBreakpoint : 1,
+      cssClass          : 'bookmarks-modal',
     });
-    await sheet.present();
+    await modal.present();
   }
 
   async showHistory() {
@@ -377,7 +378,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   async showToast(message: string, color: string = 'primary', duration: number = 2000) {
     const toast = await this.toastCtrl.create({
-      message, duration, position: 'bottom', color,
+      message, duration, position: 'top', color,
       buttons: [{ icon: 'close', role: 'cancel' }]
     });
     await toast.present();

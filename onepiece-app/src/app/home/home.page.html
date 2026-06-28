@@ -38,6 +38,12 @@
     </div>
   </div>
 
+  <!-- Offline banner -->
+  <div class="offline-banner" *ngIf="serverOffline">
+    <ion-icon name="cloud-offline-outline"></ion-icon>
+    <span>Server offline — check your connection</span>
+  </div>
+
   <!-- Agent mode bar -->
   <div class="agent-bar" *ngIf="agentMode">
     <span class="agent-bar-dot"></span>

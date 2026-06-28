@@ -133,6 +133,12 @@ export class ChatService {
         localStorage.setItem('bookmarks', JSON.stringify(updated));
     }
 
+    removeBookmark(id: string) {
+        const updated = this.bookmarksSubject.value.filter(b => b.id !== id);
+        this.bookmarksSubject.next(updated);
+        localStorage.setItem('bookmarks', JSON.stringify(updated));
+    }
+
     isBookmarked(id: string): boolean {
         return this.bookmarksSubject.value.some(b => b.id === id);
     }

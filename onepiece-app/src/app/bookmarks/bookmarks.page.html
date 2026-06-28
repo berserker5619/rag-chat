@@ -1,0 +1,58 @@
+<ion-header class="ion-no-border">
+  <ion-toolbar class="app-toolbar">
+    <ion-title>
+      <div class="title-wrap">
+        <span class="title-logo">★</span>
+        <span class="title-text">Bookmarks</span>
+        <span class="bm-count" *ngIf="bookmarks.length">{{ bookmarks.length }}</span>
+      </div>
+    </ion-title>
+    <ion-buttons slot="end">
+      <ion-button (click)="dismiss()" fill="clear">
+        <ion-icon name="close-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
+    </ion-buttons>
+  </ion-toolbar>
+</ion-header>
+
+<ion-content class="bm-content">
+
+  <!-- Empty state -->
+  <div class="bm-empty" *ngIf="bookmarks.length === 0">
+    <div class="bm-empty-icon">★</div>
+    <p>No bookmarks yet</p>
+    <span>Tap ★ on any answer to save it here</span>
+  </div>
+
+  <!-- Bookmark list -->
+  <div class="bm-list" *ngIf="bookmarks.length > 0">
+    <div class="bm-card" *ngFor="let b of bookmarks">
+
+      <div class="bm-card-header">
+        <span class="bm-universe">{{ universeLabel(b.universe) }}</span>
+        <span class="bm-date">{{ formatDate(b.timestamp) }}</span>
+      </div>
+
+      <div class="bm-body" [innerHTML]="b.content | markdown"></div>
+
+      <div class="bm-sources" *ngIf="b.sources?.length">
+        <ion-icon name="library-outline"></ion-icon>
+        <span *ngFor="let s of b.sources" class="bm-source-chip">{{ s }}</span>
+      </div>
+
+      <div class="bm-actions">
+        <ion-button fill="clear" size="small" (click)="copy(b.content)">
+          <ion-icon name="copy-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+        <ion-button fill="clear" size="small" (click)="share(b.content)">
+          <ion-icon name="share-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+        <ion-button fill="clear" size="small" color="danger" (click)="remove(b)">
+          <ion-icon name="trash-outline" slot="icon-only"></ion-icon>
+        </ion-button>
+      </div>
+
+    </div>
+  </div>
+
+</ion-content>
