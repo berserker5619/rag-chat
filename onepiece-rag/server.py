@@ -192,7 +192,7 @@ def sanitize(text: str) -> str:
 
 class Message(BaseModel):
     role   : str = Field(..., pattern="^(user|assistant)$")
-    content: str = Field(..., min_length=1, max_length=2000)
+    content: str = Field(..., min_length=1, max_length=10000)
 
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)

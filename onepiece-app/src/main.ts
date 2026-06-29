@@ -5,7 +5,8 @@ import {
   IonicRouteStrategy,
   provideIonicAngular
 } from '@ionic/angular/standalone';
-import { provideHttpClient }             from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { authInterceptor }               from './app/interceptors/auth.interceptor';
 import { AppComponent }                  from './app/app.component';
 import { routes }                        from './app/app.routes';
 
@@ -18,7 +19,7 @@ bootstrapApplication(AppComponent, {
       rippleEffect: true
     }),
     provideAnimations(),
-    provideHttpClient(),
+    provideHttpClient(withInterceptors([authInterceptor])),
     provideRouter(routes),
   ],
 }).catch(err => {

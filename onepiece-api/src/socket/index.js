@@ -19,7 +19,7 @@ function deriveKey(hourOffset = 0) {
   return createHmac('sha256', process.env.APP_SECRET).update(String(hour)).digest('hex').slice(0, 32);
 }
 
-function initSocket(server) {
+function initSocket(server, authSession) {
   const io = new Server(server, {
     cors: {
       origin: (origin, callback) => {
@@ -35,7 +35,12 @@ function initSocket(server) {
     pingInterval: 25000,
   });
 
-  // ── Auth middleware ──────────────────────────────────────────────────────────
+  // ── Share express-session with Socket.IO ────────────────────────────────────
+  if (authSession) {
+    io.use((socket, next) => authSession(socket.request, socket.request.res || {}, next));
+  }
+
+  // ── API key auth ─────────────────────────────────────────────────────────────
 
   io.use((socket, next) => {
     if (!process.env.APP_SECRET) return next();
@@ -51,7 +56,14 @@ function initSocket(server) {
     const existingSession = requestedId ? store.get(requestedId) : null;
     const sessionId       = existingSession ? requestedId : store.create();
 
-    console.log(`[Socket] Connected: ${socket.id} | Session: ${sessionId}`);
+    // Link chat session to authenticated user if logged in
+    const userId = socket.request.session?.userId;
+    if (userId) {
+      store.linkUser(sessionId, userId);
+      console.log(`[Socket] Connected: ${socket.id} | Session: ${sessionId} | User: ${userId}`);
+    } else {
+      console.log(`[Socket] Connected: ${socket.id} | Session: ${sessionId} | Guest`);
+    }
     socket.emit('session', { sessionId });
 
     // ── chat ─────────────────────────────────────────────────────────────────
@@ -85,7 +97,7 @@ function initSocket(server) {
                 socket.emit('token', { token: data.token });
               }
               if (data.type === 'done') {
-                if (fullAnswer) store.addMessage(sessionId, trimmed, fullAnswer);
+                if (fullAnswer) store.addMessage(sessionId, trimmed, fullAnswer, universe);
                 socket.emit('done', { requestId });
               }
               if (data.type === 'error') {
@@ -142,7 +154,7 @@ function initSocket(server) {
                 socket.emit('sources', { sources: data.sources });
               }
               if (data.type === 'done') {
-                if (finalAnswer) store.addMessage(sessionId, trimmed, finalAnswer);
+                if (finalAnswer) store.addMessage(sessionId, trimmed, finalAnswer, universe);
                 socket.emit('done', { requestId });
               }
               if (data.type === 'error') {

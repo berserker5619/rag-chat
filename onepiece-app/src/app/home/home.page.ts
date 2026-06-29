@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy,
          ViewChild, ElementRef, AfterViewChecked } from '@angular/core';
 import { CommonModule }  from '@angular/common';
 import { FormsModule }   from '@angular/forms';
+import { Router }        from '@angular/router';
 import { Subscription }  from 'rxjs';
 import {
   IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
@@ -21,18 +22,22 @@ import {
   eyeOutline, eyeOffOutline,
   ellipsisHorizontalOutline,
   cloudOfflineOutline,
+  personCircleOutline,
+  chatbubbleEllipsesOutline,
 } from 'ionicons/icons';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Share } from '@capacitor/share';
 import { ChatService, Message, Universe, Bookmark } from '../services/chat.service';
+import { AuthService } from '../services/auth.service';
 import { MarkdownPipe } from './markdown.pipe';
 import { BookmarksPage } from '../bookmarks/bookmarks.page';
 
 interface UniverseOption {
-  key    : Universe;
-  label  : string;
-  emoji  : string;
-  chips  : string[];
+  key        : Universe;
+  label      : string;
+  emoji      : string;
+  chips      : string[];
+  agentChips : string[];
 }
 
 @Component({
@@ -71,34 +76,69 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     {
       key: 'all', label: 'All', emoji: '🌐',
       chips: [
-        'If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?',
-        'Which is more terrifying: the Rumbling, Aizen\'s Kyoka Suigetsu, or the Death Note?',
-        'Whitebeard, the Soul King, and the One-Eyed Owl — whose death changed the world most?',
-      ]
+        'If L, Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?',
+        'Which is more terrifying: the Rumbling, Kyoka Suigetsu, or the Death Note?',
+        'Whitebeard, the Soul King, the One-Eyed Owl — whose death changed the world most?',
+      ],
+      agentChips: [
+        'Compare power systems across Naruto, Bleach, and One Piece — which is most versatile?',
+        'Which anime death had the biggest ripple effect: Whitebeard, Jiraiya, or Erwin Smith?',
+        'Build a 5-member squad from different universes that could defeat any threat — justify each pick',
+      ],
     },
     {
       key: 'onepiece', label: 'One Piece', emoji: '🏴‍☠️',
-      chips: ['Who is Rocks D. Xebec?', 'What is the Will of D?', 'Compare Zoro and Sanji']
+      chips: ['Who is Rocks D. Xebec?', 'What is the Will of D?', 'Compare Zoro and Sanji'],
+      agentChips: [
+        'Trace all evidence about Imu\'s identity and true power',
+        'What really happened during the Void Century — piece together all clues',
+        'Who will be the final villain of One Piece and why?',
+      ],
     },
     {
       key: 'naruto', label: 'Naruto', emoji: '🍥',
-      chips: ['Who is Madara Uchiha?', 'Explain the Tailed Beasts', 'What is the Akatsuki?']
+      chips: ['Who is Madara Uchiha?', 'Explain the Tailed Beasts', 'What is the Akatsuki?'],
+      agentChips: [
+        'Analyze Itachi\'s full plan — from the massacre to his death — step by step',
+        'How did Obito\'s survival change the entire trajectory of the ninja world?',
+        'Which hidden village has the strongest shinobi overall — back it up with evidence',
+      ],
     },
     {
       key: 'bleach', label: 'Bleach', emoji: '⚔️',
-      chips: ['What is Bankai?', 'Who are the Espada?', 'Explain Hollowfication']
+      chips: ['What is Bankai?', 'Who are the Espada?', 'Explain Hollowfication'],
+      agentChips: [
+        'How did Aizen\'s plan evolve across 1000 years of preparation?',
+        'Who is the strongest character in Bleach — support with evidence from the manga',
+        'Explain the Soul King\'s role and why the consequences of his death are so severe',
+      ],
     },
     {
       key: 'aot', label: 'AOT', emoji: '👹',
-      chips: ['Who is the Attack Titan?', 'Explain the Rumbling', 'What are the Nine Titans?']
+      chips: ['Who is the Attack Titan?', 'Explain the Rumbling', 'What are the Nine Titans?'],
+      agentChips: [
+        'Trace the full history of the Titans from Ymir Fritz to the Rumbling',
+        'Was Eren\'s Rumbling plan the only way? Analyze every alternative',
+        'Explain the full time loop and its implications on Eren\'s free will',
+      ],
     },
     {
       key: 'tokyoghoul', label: 'Tokyo Ghoul', emoji: '👁️',
-      chips: ['What is a Kagune?', 'Who is Ken Kaneki?', 'Explain the CCG vs Ghouls']
+      chips: ['What is a Kagune?', 'Who is Ken Kaneki?', 'Explain the CCG vs Ghouls'],
+      agentChips: [
+        'Analyze Kaneki\'s transformation from human to One-Eyed King across all arcs',
+        'How did the CCG-Ghoul conflict escalate from :re to the Dragon arc?',
+        'Who is the strongest ghoul — compare their kagune types and feats',
+      ],
     },
     {
       key: 'deathnote', label: 'Death Note', emoji: '📓',
-      chips: ['How does the Death Note work?', 'Who is L?', 'Explain the Shinigami rules']
+      chips: ['How does the Death Note work?', 'Who is L?', 'Explain the Shinigami rules'],
+      agentChips: [
+        'Trace every mistake Light Yagami made that ultimately led to his downfall',
+        'Could L have won if he never revealed himself? Analyze the strategic options',
+        'Compare the raw intelligence of Light, L, and Near — who truly was the best?',
+      ],
     },
   ];
 
@@ -106,12 +146,24 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     return this.universeOptions.find(u => u.key === this.selectedUniverse)!;
   }
 
+  get activeChips(): string[] {
+    const u = this.activeUniverse;
+    return this.agentMode ? u.agentChips : u.chips;
+  }
+
+  get isWelcomeOnly(): boolean {
+    return this.messages.length === 1 && this.messages[0].id === 'welcome';
+  }
+
   private subs         : Subscription[] = [];
   private shouldScroll : boolean        = false;
   private expandedSteps: Set<string>    = new Set();
+  private historyLoaded: boolean        = false;
 
   constructor(
     public  chatService      : ChatService,
+    private authService      : AuthService,
+    private router           : Router,
     private toastCtrl        : ToastController,
     private alertCtrl        : AlertController,
     private actionSheetCtrl  : ActionSheetController,
@@ -129,6 +181,8 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       eyeOutline, eyeOffOutline,
       ellipsisHorizontalOutline,
       cloudOfflineOutline,
+      personCircleOutline,
+      chatbubbleEllipsesOutline,
     });
   }
 
@@ -137,6 +191,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
       this.chatService.messages$.subscribe(msgs => {
         this.messages     = msgs;
         this.shouldScroll = true;
+        if (msgs.length === 0 && this.historyLoaded) this.showWelcome();
       }),
       this.chatService.loading$.subscribe(l => this.loading = l),
       this.chatService.agentMode$.subscribe(a => this.agentMode = a),
@@ -150,12 +205,26 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
         }
       }),
       this.chatService.historyLoaded$.subscribe(loaded => {
+        this.historyLoaded = loaded;
         if (loaded && this.messages.length === 0) this.showWelcome();
       }),
       this.chatService.bookmarks$.subscribe(bs => {
         this.bookmarkedIds = new Set(bs.map(b => b.id));
+      }),
+      this.authService.user$.subscribe(user => {
+        if (user?.favoriteUniverse) {
+          this.chatService.setUniverse(user.favoriteUniverse as Universe);
+        }
       })
     );
+  }
+
+  goToProfile() {
+    if (this.authService.isLoggedIn) {
+      this.router.navigate(['/profile']);
+    } else {
+      this.router.navigate(['/login']);
+    }
   }
 
   ngAfterViewChecked() {
@@ -171,14 +240,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   showWelcome() {
     if (this.messages.length === 0) {
-      const welcome: Message = {
-        id       : 'welcome',
-        role     : 'assistant',
-        content  : '👋 Welcome to OtakuAI!\n\nI know One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, and Death Note.\n\nPick a universe tab to focus, or keep All for cross-anime questions.\n\nTip: Tap ⚡ Agent Mode for deep cross-universe comparisons — the AI reasons step by step across all wikis.',
-        sources  : [],
-        timestamp: new Date()
-      };
-      (this.chatService as any)['messagesSubject'].next([welcome]);
+      this.chatService.addWelcomeMessage();
     }
   }
 
@@ -335,7 +397,6 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
             this.chatService.clearMessages();
             this.chatService.clearSession().subscribe();
             this.expandedSteps.clear();
-            setTimeout(() => this.showWelcome(), 100);
           }
         }
       ]

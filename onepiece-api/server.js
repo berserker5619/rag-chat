@@ -2,7 +2,10 @@ require('dotenv').config();
 
 const app              = require('./src/app');
 const { initSocket }   = require('./src/socket');
+const { connectDB }    = require('./src/config/db');
 const PORT             = process.env.PORT || 3000;
+
+connectDB();
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('='.repeat(55));
@@ -14,7 +17,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('='.repeat(55));
 });
 
-initSocket(server);
+const authSession = require('./src/middleware/authSession');
+initSocket(server, authSession);
 
 // ── Graceful shutdown ───────────────────────────────────────────────────────
 

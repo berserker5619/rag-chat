@@ -67,8 +67,8 @@ router.post(
   async (req, res) => {
     const requestId = uuidv4().substring(0, 8);
     const { question, universe = 'all' } = req.body;
-    const sessionId    = req.sessionId;
-    const session      = req.session;
+    const sessionId    = req.chatSessionId;
+    const session      = req.chatSession;
 
     console.log(
       `[${requestId}] Chat | Session: ${sessionId} | Universe: ${universe} | ` +
@@ -129,8 +129,8 @@ router.post(
   async (req, res) => {
     const requestId = uuidv4().substring(0, 8);
     const { question, universe = 'all' } = req.body;
-    const sessionId    = req.sessionId;
-    const session      = req.session;
+    const sessionId    = req.chatSessionId;
+    const session      = req.chatSession;
 
     console.log(
       `[${requestId}] Stream | Session: ${sessionId} | Universe: ${universe} | ` +
@@ -246,8 +246,8 @@ router.post(
   async (req, res) => {
     const requestId = uuidv4().substring(0, 8);
     const { question, universe = 'all' } = req.body;
-    const sessionId = req.sessionId;
-    const session   = req.session;
+    const sessionId = req.chatSessionId;
+    const session   = req.chatSession;
 
     console.log(`[${requestId}] Agent | Session: ${sessionId} | Universe: ${universe} | Q: "${question.substring(0, 60)}"`);
 
@@ -273,8 +273,8 @@ router.post(
   async (req, res) => {
     const requestId  = uuidv4().substring(0, 8);
     const { question, universe = 'all' } = req.body;
-    const sessionId    = req.sessionId;
-    const session      = req.session;
+    const sessionId    = req.chatSessionId;
+    const session      = req.chatSession;
 
     console.log(
       `[${requestId}] Agent stream | Session: ${sessionId} | Universe: ${universe} | Q: "${question.substring(0, 60)}"`
@@ -336,10 +336,10 @@ router.post(
 
 router.get('/session', (req, res) => {
   const requestedId = req.headers['x-session-id'];
-  const session     = req.session;
+  const session     = req.chatSession;
 
   // Only return history if the session ID matches (i.e. not expired/replaced)
-  if (!requestedId || req.sessionId !== requestedId || !session?.history?.length) {
+  if (!requestedId || req.chatSessionId !== requestedId || !session?.history?.length) {
     return res.json({ messages: [] });
   }
 
@@ -357,7 +357,7 @@ router.get('/session', (req, res) => {
 // ── DELETE /chat/session — clear history ────────────────────────────────────
 
 router.delete('/session', (req, res) => {
-  const sessionId = req.sessionId;
+  const sessionId = req.chatSessionId;
   store.clear(sessionId);
   console.log(`[Session] Cleared: ${sessionId}`);
   res.json({

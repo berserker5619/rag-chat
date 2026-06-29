@@ -53,7 +53,7 @@ export const config: Options.Testrunner = {
     // TIP: Set to true during active test development for faster reruns —
     // the app will not be reinstalled and localStorage persists between runs.
     // Reset to false for CI or when you want a guaranteed clean slate.
-    'appium:noReset': false,
+    'appium:noReset': true,
 
     // Auto-grant camera/storage/etc permissions — no popup interruptions
     'appium:autoGrantPermissions': true,
@@ -65,10 +65,12 @@ export const config: Options.Testrunner = {
     // How long to wait for the app to launch (ms)
     'appium:newCommandTimeout': 120000,
 
-    // ── Emulator config ─────────────────────────────────────────────────────
-    // Comment these out when running on a real physical device.
-    'appium:avd'            : 'Pixel_9_Pro', // name from: emulator -list-avds
-    'appium:avdLaunchTimeout': 120000,        // emulators are slower to boot
+    // How long to wait for adb shell commands (ms) — emulator can be slow
+    'appium:adbExecTimeout': 60000,
+
+    // ── Emulator ──────────────────────────────────────────────────────────────
+    'appium:avd'            : 'Pixel_9_Pro',
+    'appium:avdLaunchTimeout': 120000,
   }],
 
   // ── Logging ───────────────────────────────────────────────────────────────
@@ -76,7 +78,7 @@ export const config: Options.Testrunner = {
 
   // ── Timeouts ─────────────────────────────────────────────────────────────
   waitforTimeout        : 15000,  // default wait for elements (ms)
-  connectionRetryTimeout: 120000, // how long to retry connecting to Appium
+  connectionRetryTimeout: 300000, // how long to retry connecting to Appium (emulator is slow)
   connectionRetryCount  : 3,
 
   // ── Appium service — starts the Appium server automatically ───────────────

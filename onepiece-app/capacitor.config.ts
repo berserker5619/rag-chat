@@ -16,6 +16,9 @@ const config: CapacitorConfig = {
     allowMixedContent: true
   },
   plugins: {
+    CapacitorCookies: {
+      enabled: true
+    },
     SplashScreen: {
       backgroundColor    : '#0a0a12',
       showSpinner        : false,

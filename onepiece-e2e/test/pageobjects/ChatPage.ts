@@ -41,6 +41,11 @@ export class ChatPage {
   // Scroll-to-bottom FAB
   get scrollFab()       { return $('.scroll-fab'); }
 
+  // Profile icon in toolbar — navigates to /profile (logged in) or /login (guest)
+  get profileButton() {
+    return $('//ion-toolbar//ion-button[.//ion-icon[@name="person-circle-outline"]]');
+  }
+
   // Bookmarks modal elements
   get bookmarkCard()    { return $('.bm-card'); }
   get bookmarkCards()   { return $$('.bm-card'); }

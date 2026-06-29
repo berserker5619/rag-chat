@@ -1,23 +1,11 @@
-// ── Anime aesthetic design tokens ───────────────────────────────────────────
-
-$bg            : #0a0a12;
-$surface       : #12121e;
-$surface-2     : #1a1a2e;
-$border        : #1e1e3a;
-$neon-blue     : #00d4ff;
-$neon-pink     : #ff0080;
-$neon-purple   : #7c3aed;
-$neon-cyan     : #00ffcc;
-$text-primary  : #e8e8ff;
-$text-muted    : #5a5a8a;
-$user-grad-from: #7c3aed;
-$user-grad-to  : #ff0080;
+// Uses CSS custom properties defined in src/theme/variables.scss
+// Adapts automatically to light/dark mode — no hardcoded colours here.
 
 // ── Toolbar ─────────────────────────────────────────────────────────────────
 
 .app-toolbar {
-  --background: #{$surface};
-  border-bottom: 1px solid $border;
+  --background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
 
   .title-wrap {
     display    : flex;
@@ -25,14 +13,18 @@ $user-grad-to  : #ff0080;
     gap        : 8px;
   }
 
-  .title-logo {
-    font-size: 20px;
+  .title-logo-img {
+    width        : 26px;
+    height       : 26px;
+    border-radius: 6px;
+    object-fit   : cover;
+    flex-shrink  : 0;
   }
 
   .title-text {
     font-size  : 20px;
     font-weight: 800;
-    background : linear-gradient(90deg, $neon-blue, $neon-pink);
+    background : linear-gradient(90deg, var(--c-blue), var(--c-pink));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
@@ -42,28 +34,26 @@ $user-grad-to  : #ff0080;
   .title-badge {
     font-size     : 9px;
     font-weight   : 700;
-    color         : $neon-cyan;
-    border        : 1px solid $neon-cyan;
+    color         : var(--c-cyan);
+    border        : 1px solid var(--c-cyan);
     border-radius : 4px;
     padding       : 1px 5px;
     letter-spacing: 1px;
     opacity       : 0.8;
   }
 
-  .toolbar-icon {
-    color: $text-muted;
-  }
+  .toolbar-icon { color: var(--c-muted); }
 
   .neon-active {
-    color     : $neon-blue;
-    filter    : drop-shadow(0 0 6px $neon-blue);
-    animation : neon-pulse 2s ease-in-out infinite;
+    color    : var(--c-blue);
+    filter   : drop-shadow(0 0 6px var(--c-blue));
+    animation: neon-pulse 2s ease-in-out infinite;
   }
 }
 
 @keyframes neon-pulse {
-  0%, 100% { filter: drop-shadow(0 0 4px $neon-blue); }
-  50%       { filter: drop-shadow(0 0 10px $neon-blue); }
+  0%, 100% { filter: drop-shadow(0 0 4px var(--c-blue)); }
+  50%       { filter: drop-shadow(0 0 10px var(--c-blue)); }
 }
 
 // ── Universe selector ────────────────────────────────────────────────────────
@@ -72,8 +62,8 @@ $user-grad-to  : #ff0080;
   display         : flex;
   gap             : 6px;
   padding         : 8px 12px 6px;
-  background      : #{$surface};
-  border-bottom   : 1px solid $border;
+  background      : var(--c-surface);
+  border-bottom   : 1px solid var(--c-border);
   overflow-x      : auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width : none;
@@ -86,24 +76,24 @@ $user-grad-to  : #ff0080;
   gap            : 4px;
   padding        : 5px 12px;
   border-radius  : 20px;
-  border         : 1px solid $border;
-  background     : $surface-2;
+  border         : 1px solid var(--c-border);
+  background     : var(--c-surface-2);
   cursor         : pointer;
   white-space    : nowrap;
   transition     : all 0.2s ease;
   flex-shrink    : 0;
 
   .universe-emoji { font-size: 14px; }
-  .universe-label { font-size: 12px; font-weight: 600; color: $text-muted; }
+  .universe-label { font-size: 12px; font-weight: 600; color: var(--c-muted); }
 
   &:active { opacity: 0.7; }
 
   &.universe-active {
-    border-color    : $neon-blue;
-    background      : rgba(0,212,255,0.1);
-    box-shadow      : 0 0 10px rgba(0,212,255,0.2);
+    border-color : var(--c-blue);
+    background   : rgba(var(--c-blue-rgb), 0.1);
+    box-shadow   : 0 0 10px rgba(var(--c-blue-rgb), 0.2);
 
-    .universe-label { color: $neon-blue; }
+    .universe-label { color: var(--c-blue); }
   }
 }
 
@@ -128,29 +118,27 @@ $user-grad-to  : #ff0080;
   display       : flex;
   align-items   : center;
   gap           : 6px;
-  background    : linear-gradient(90deg, rgba(0,212,255,0.08), transparent);
-  border-bottom : 1px solid rgba(0, 212, 255, 0.2);
+  background    : linear-gradient(90deg, rgba(var(--c-blue-rgb), 0.08), transparent);
+  border-bottom : 1px solid rgba(var(--c-blue-rgb), 0.2);
   padding       : 6px 16px;
   font-size     : 12px;
-  color         : rgba(0, 212, 255, 0.8);
+  color         : rgba(var(--c-blue-rgb), 0.8);
 
-  ion-icon { font-size: 14px; color: $neon-blue; }
+  ion-icon { font-size: 14px; color: var(--c-blue); }
 }
 
 .agent-bar-dot {
   width        : 6px;
   height       : 6px;
   border-radius: 50%;
-  background   : $neon-blue;
+  background   : var(--c-blue);
   animation    : neon-pulse 1.5s ease-in-out infinite;
-  box-shadow   : 0 0 6px $neon-blue;
+  box-shadow   : 0 0 6px var(--c-blue);
 }
 
 // ── Content ─────────────────────────────────────────────────────────────────
 
-.chat-content {
-  --background: #{$bg};
-}
+.chat-content { --background: var(--c-bg); }
 
 // ── Message list ────────────────────────────────────────────────────────────
 
@@ -178,7 +166,7 @@ $user-grad-to  : #ff0080;
 
 .empty-icon {
   font-size: 56px;
-  filter   : drop-shadow(0 0 20px rgba(0,212,255,0.5));
+  filter   : drop-shadow(0 0 20px rgba(var(--c-blue-rgb), 0.5));
   animation: float 3s ease-in-out infinite;
 }
 
@@ -190,7 +178,7 @@ $user-grad-to  : #ff0080;
 .empty-title {
   font-size  : 28px;
   font-weight: 800;
-  background : linear-gradient(90deg, $neon-blue, $neon-pink);
+  background : linear-gradient(90deg, var(--c-blue), var(--c-pink));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -199,9 +187,20 @@ $user-grad-to  : #ff0080;
 }
 
 .empty-sub {
-  color    : $text-muted;
+  color    : var(--c-muted);
   font-size: 14px;
   margin   : 0;
+}
+
+.empty-chips-label {
+  display    : flex;
+  align-items: center;
+  gap        : 6px;
+  font-size  : 11px;
+  color      : var(--c-muted);
+  margin-top : 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
 }
 
 .empty-chips {
@@ -213,16 +212,40 @@ $user-grad-to  : #ff0080;
 }
 
 .chip {
+  display      : inline-block;
   font-size    : 12px;
-  color        : $neon-blue;
-  border       : 1px solid rgba(0,212,255,0.3);
+  color        : var(--c-blue);
+  border       : 1px solid rgba(var(--c-blue-rgb), 0.3);
   border-radius: 20px;
   padding      : 6px 12px;
-  background   : rgba(0,212,255,0.05);
+  background   : rgba(var(--c-blue-rgb), 0.05);
   cursor       : pointer;
-  transition   : background 0.15s ease;
+  user-select  : none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action : manipulation;
+  transition   : background 0.15s ease, transform 0.1s ease;
 
-  &:active { background: rgba(0,212,255,0.15); }
+  &:active {
+    background: rgba(var(--c-blue-rgb), 0.2);
+    transform : scale(0.96);
+  }
+
+  &.agent-chip {
+    color     : var(--c-pink);
+    border    : 1px solid rgba(var(--c-pink-rgb), 0.3);
+    background: rgba(var(--c-pink-rgb), 0.05);
+
+    &:active {
+      background: rgba(var(--c-pink-rgb), 0.2);
+      transform : scale(0.96);
+    }
+  }
+}
+
+.welcome-chips {
+  padding   : 0 16px 8px;
+  text-align: center;
 }
 
 // ── Message rows ────────────────────────────────────────────────────────────
@@ -248,8 +271,8 @@ $user-grad-to  : #ff0080;
   width          : 34px;
   height         : 34px;
   border-radius  : 50%;
-  background     : $surface-2;
-  border         : 1px solid $border;
+  background     : var(--c-surface-2);
+  border         : 1px solid var(--c-border);
   display        : flex;
   align-items    : center;
   justify-content: center;
@@ -257,8 +280,8 @@ $user-grad-to  : #ff0080;
   flex-shrink    : 0;
 
   &.agent-avatar {
-    border-color: $neon-blue;
-    box-shadow  : 0 0 10px rgba(0,212,255,0.3);
+    border-color: var(--c-blue);
+    box-shadow  : 0 0 10px rgba(var(--c-blue-rgb), 0.3);
   }
 }
 
@@ -270,29 +293,27 @@ $user-grad-to  : #ff0080;
   padding      : 12px 16px;
 
   &.user-message {
-    background   : linear-gradient(135deg, $user-grad-from, $user-grad-to);
+    background   : linear-gradient(135deg, var(--c-user-from), var(--c-user-to));
     border-radius: 18px 18px 4px 18px;
-    box-shadow   : 0 4px 20px rgba(255, 0, 128, 0.25);
+    box-shadow   : 0 4px 20px rgba(var(--c-pink-rgb), 0.25);
   }
 
   &.assistant-message {
-    background   : $surface;
+    background   : var(--c-surface);
     border-radius: 18px 18px 18px 4px;
-    border       : 1px solid $border;
+    border       : 1px solid var(--c-border);
   }
 
   &.agent-message {
-    border-color: rgba(0,212,255,0.25);
-    box-shadow  : 0 0 20px rgba(0,212,255,0.05);
+    border-color: rgba(var(--c-blue-rgb), 0.25);
+    box-shadow  : 0 0 20px rgba(var(--c-blue-rgb), 0.05);
   }
 
-  &.streaming {
-    border-color: rgba(0,212,255,0.4);
-  }
+  &.streaming { border-color: rgba(var(--c-blue-rgb), 0.4); }
 }
 
 .message-text {
-  color      : $text-primary;
+  color      : var(--c-text);
   font-size  : 14px;
   line-height: 1.55;
   margin     : 0;
@@ -313,13 +334,13 @@ $user-grad-to  : #ff0080;
   span {
     width        : 8px;
     height       : 8px;
-    background   : $neon-blue;
+    background   : var(--c-blue);
     border-radius: 50%;
     animation    : bounce 1.2s infinite;
-    box-shadow   : 0 0 6px $neon-blue;
+    box-shadow   : 0 0 6px var(--c-blue);
 
-    &:nth-child(2) { animation-delay: 0.2s; background: $neon-purple; }
-    &:nth-child(3) { animation-delay: 0.4s; background: $neon-pink; }
+    &:nth-child(2) { animation-delay: 0.2s; background: var(--c-purple); }
+    &:nth-child(3) { animation-delay: 0.4s; background: var(--c-pink); }
   }
 }
 
@@ -337,20 +358,20 @@ $user-grad-to  : #ff0080;
   margin-top : 10px;
   align-items: center;
 
-  ion-icon { color: $text-muted; font-size: 12px; }
+  ion-icon { color: var(--c-muted); font-size: 12px; }
 }
 
 .source-chip {
   font-size    : 10px;
-  color        : $neon-blue;
-  background   : rgba(0,212,255,0.08);
-  border       : 1px solid rgba(0,212,255,0.25);
+  color        : var(--c-blue);
+  background   : rgba(var(--c-blue-rgb), 0.08);
+  border       : 1px solid rgba(var(--c-blue-rgb), 0.25);
   border-radius: 12px;
   padding      : 2px 8px;
   cursor       : pointer;
   transition   : background 0.15s ease;
 
-  &:active { background: rgba(0,212,255,0.2); }
+  &:active { background: rgba(var(--c-blue-rgb), 0.2); }
 }
 
 // ── Message actions ─────────────────────────────────────────────────────────
@@ -365,16 +386,11 @@ $user-grad-to  : #ff0080;
     --padding-start: 0;
     --padding-end  : 0;
     height         : 24px;
-    color          : $text-muted;
+    color          : var(--c-muted);
   }
 }
 
-.star-active {
-  color : #ffd700;
-  filter: drop-shadow(0 0 4px #ffd700);
-}
-
-.neon-star {
+.star-active, .neon-star {
   color : #ffd700;
   filter: drop-shadow(0 0 4px #ffd700);
 }
@@ -385,64 +401,61 @@ $user-grad-to  : #ff0080;
   margin-top     : 4px;
 }
 
-.time {
-  font-size: 10px;
-  color    : $text-muted;
-}
+.time { font-size: 10px; color: var(--c-muted); }
 
 // ── Input area ──────────────────────────────────────────────────────────────
 
 .input-toolbar {
-  --background: #{$surface};
-  --border-color: #{$border};
-  padding: 8px;
+  --background  : var(--c-surface);
+  --border-color: var(--c-border);
+  padding       : 8px;
 }
 
 .input-container {
   display      : flex;
   align-items  : flex-end;
   gap          : 8px;
-  background   : $surface-2;
+  background   : var(--c-surface-2);
   border-radius: 24px;
   padding      : 4px 4px 4px 16px;
-  border       : 1px solid $border;
+  border       : 1px solid var(--c-border);
   transition   : border-color 0.2s ease, box-shadow 0.2s ease;
 
   &:focus-within {
-    border-color: rgba(0,212,255,0.5);
-    box-shadow  : 0 0 12px rgba(0,212,255,0.1);
+    border-color: rgba(var(--c-blue-rgb), 0.5);
+    box-shadow  : 0 0 12px rgba(var(--c-blue-rgb), 0.1);
   }
 
   &.agent-input {
-    border-color: rgba(0,212,255,0.4);
-    box-shadow  : 0 0 16px rgba(0,212,255,0.1);
+    border-color: rgba(var(--c-blue-rgb), 0.4);
+    box-shadow  : 0 0 16px rgba(var(--c-blue-rgb), 0.1);
   }
 }
 
 .chat-input {
-  flex              : 1;
-  --background      : transparent;
-  --color           : #{$text-primary};
-  --placeholder-color: #{$text-muted};
-  --padding-top     : 8px;
-  --padding-bottom  : 8px;
-  font-size         : 15px;
-  max-height        : 120px;
+  flex               : 1;
+  --background       : transparent;
+  --color            : var(--c-text);
+  --placeholder-color: var(--c-muted);
+  --padding-top      : 8px;
+  --padding-bottom   : 8px;
+  font-size          : 15px;
+  max-height         : 120px;
 }
 
 .send-button {
-  --background     : linear-gradient(135deg, #{$neon-purple}, #{$neon-pink});
-  --padding-start  : 0;
-  --padding-end    : 0;
-  width            : 40px;
-  height           : 40px;
-  flex-shrink      : 0;
-  margin           : 0;
-  box-shadow       : 0 0 14px rgba(255,0,128,0.4);
+  --background   : linear-gradient(135deg, var(--c-purple), var(--c-pink));
+  --padding-start: 0;
+  --padding-end  : 0;
+  width          : 40px;
+  height         : 40px;
+  flex-shrink    : 0;
+  margin         : 0;
+  box-shadow     : 0 0 14px rgba(var(--c-pink-rgb), 0.4);
 
   &.agent-send {
-    --background: linear-gradient(135deg, #{$neon-blue}, #{$neon-purple});
-    box-shadow  : 0 0 14px rgba(0,212,255,0.4);
+    --background: linear-gradient(135deg, var(--c-blue), var(--c-purple));
+    box-shadow  : 0 0 14px rgba(var(--c-blue-rgb), 0.4);
   }
 }
 
@@ -454,17 +467,17 @@ $user-grad-to  : #ff0080;
 }
 
 .step-live {
-  display      : flex;
+  display       : flex;
   flex-direction: column;
-  gap          : 4px;
-  margin-bottom: 4px;
+  gap           : 4px;
+  margin-bottom : 4px;
 }
 
 .step-thought {
   display    : flex;
   align-items: flex-start;
   gap        : 5px;
-  color      : $neon-purple;
+  color      : var(--c-purple);
   font-style : italic;
   line-height: 1.4;
 
@@ -475,7 +488,7 @@ $user-grad-to  : #ff0080;
   display    : flex;
   align-items: center;
   gap        : 5px;
-  color      : $neon-blue;
+  color      : var(--c-blue);
   font-weight: 500;
 
   ion-icon { font-size: 12px; }
@@ -485,7 +498,7 @@ $user-grad-to  : #ff0080;
   display    : flex;
   align-items: center;
   gap        : 5px;
-  color      : $neon-cyan;
+  color      : var(--c-cyan);
 
   ion-icon { font-size: 12px; }
 }
@@ -494,8 +507,8 @@ $user-grad-to  : #ff0080;
   display         : inline-block;
   width           : 8px;
   height          : 8px;
-  border          : 1.5px solid rgba(0,212,255,0.3);
-  border-top-color: $neon-blue;
+  border          : 1.5px solid rgba(var(--c-blue-rgb), 0.3);
+  border-top-color: var(--c-blue);
   border-radius   : 50%;
   animation       : spin 0.7s linear infinite;
   margin-left     : 4px;
@@ -518,16 +531,16 @@ $user-grad-to  : #ff0080;
   display    : flex;
   align-items: center;
   gap        : 4px;
-  color      : rgba(0,212,255,0.7);
+  color      : rgba(var(--c-blue-rgb), 0.7);
   margin-top : 4px;
 
   span {
     width        : 5px;
     height       : 5px;
-    background   : $neon-blue;
+    background   : var(--c-blue);
     border-radius: 50%;
     animation    : bounce 1.2s infinite;
-    box-shadow   : 0 0 4px $neon-blue;
+    box-shadow   : 0 0 4px var(--c-blue);
 
     &:nth-child(2) { animation-delay: 0.2s; }
     &:nth-child(3) { animation-delay: 0.4s; }
@@ -538,10 +551,10 @@ $user-grad-to  : #ff0080;
   display      : flex;
   align-items  : center;
   gap          : 6px;
-  color        : rgba(0,212,255,0.7);
+  color        : rgba(var(--c-blue-rgb), 0.7);
   cursor       : pointer;
   padding      : 4px 0;
-  border-bottom: 1px solid rgba(0,212,255,0.15);
+  border-bottom: 1px solid rgba(var(--c-blue-rgb), 0.15);
   margin-bottom: 8px;
   user-select  : none;
 
@@ -557,14 +570,14 @@ $user-grad-to  : #ff0080;
   flex-direction: column;
   gap           : 5px;
   padding       : 6px 0 8px;
-  border-bottom : 1px solid rgba(0,212,255,0.1);
+  border-bottom : 1px solid rgba(var(--c-blue-rgb), 0.1);
   margin-bottom : 8px;
 }
 
 .step-item { display: flex; }
 
 .agent-answer {
-  border-top : 1px solid rgba(0,212,255,0.15);
+  border-top : 1px solid rgba(var(--c-blue-rgb), 0.15);
   padding-top: 8px;
   margin-top : 2px;
 }
@@ -572,26 +585,23 @@ $user-grad-to  : #ff0080;
 // ── Scroll-to-bottom FAB ─────────────────────────────────────────────────────
 
 .scroll-fab {
-  position      : absolute;
-  bottom        : 16px;
-  right         : 16px;
-  width         : 40px;
-  height        : 40px;
-  border-radius : 50%;
-  background    : $surface-2;
-  border        : 1px solid rgba(0,212,255,0.4);
-  box-shadow    : 0 0 14px rgba(0,212,255,0.25);
-  display       : flex;
-  align-items   : center;
+  position       : absolute;
+  bottom         : 16px;
+  right          : 16px;
+  width          : 40px;
+  height         : 40px;
+  border-radius  : 50%;
+  background     : var(--c-surface-2);
+  border         : 1px solid rgba(var(--c-blue-rgb), 0.4);
+  box-shadow     : 0 0 14px rgba(var(--c-blue-rgb), 0.25);
+  display        : flex;
+  align-items    : center;
   justify-content: center;
-  cursor        : pointer;
-  z-index       : 10;
-  animation     : fadeIn 0.2s ease;
+  cursor         : pointer;
+  z-index        : 10;
+  animation      : fadeIn 0.2s ease;
 
-  ion-icon {
-    font-size: 22px;
-    color    : $neon-blue;
-  }
+  ion-icon { font-size: 22px; color: var(--c-blue); }
 
   &:active { opacity: 0.7; }
 }
@@ -604,12 +614,12 @@ $user-grad-to  : #ff0080;
 // ── Character counter ────────────────────────────────────────────────────────
 
 .char-counter {
-  font-size  : 11px;
-  color      : $text-muted;
-  flex-shrink: 0;
-  align-self : flex-end;
+  font-size    : 11px;
+  color        : var(--c-muted);
+  flex-shrink  : 0;
+  align-self   : flex-end;
   padding-bottom: 10px;
-  transition : color 0.2s ease;
+  transition   : color 0.2s ease;
 
-  &.char-warn { color: $neon-pink; }
+  &.char-warn { color: var(--c-pink); }
 }

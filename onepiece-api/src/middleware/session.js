@@ -19,9 +19,14 @@ db.exec(`
     id          TEXT PRIMARY KEY,
     history     TEXT NOT NULL DEFAULT '[]',
     created_at  INTEGER NOT NULL,
-    last_active INTEGER NOT NULL
+    last_active INTEGER NOT NULL,
+    user_id     TEXT
   )
 `);
+// Add user_id column to existing DBs that predate this migration
+try {
+  db.exec(`ALTER TABLE sessions ADD COLUMN user_id TEXT`);
+} catch { /* column already exists */ }
 
 // Fast cleanup of expired rows on startup
 db.prepare(`DELETE FROM sessions WHERE last_active < ?`)
@@ -44,6 +49,9 @@ const stmtDelete = db.prepare(
 );
 const stmtDeleteExpired = db.prepare(
   `DELETE FROM sessions WHERE last_active < ?`
+);
+const stmtLinkUser = db.prepare(
+  `UPDATE sessions SET user_id = ? WHERE id = ?`
 );
 
 // ── SessionStore ──────────────────────────────────────────────────────────────
@@ -97,7 +105,7 @@ class SessionStore {
     return session;
   }
 
-  addMessage(id, question, answer) {
+  addMessage(id, question, answer, universe = 'all') {
     const session = this.get(id);
     if (!session) return false;
 
@@ -111,6 +119,25 @@ class SessionStore {
     }
 
     stmtUpdate.run(JSON.stringify(session.history), Date.now(), id);
+
+    // Fire-and-forget: persist to MongoDB user history if session is linked to a user
+    if (session.userId) {
+      try {
+        const User = require('../models/user');
+        User.findById(session.userId).then(user => {
+          if (user) user.appendHistory(question, answer, universe).catch(() => {});
+        }).catch(() => {});
+      } catch { /* mongoose not yet ready */ }
+    }
+
+    return true;
+  }
+
+  linkUser(id, userId) {
+    const session = this.get(id);
+    if (!session) return false;
+    session.userId = userId;
+    stmtLinkUser.run(userId, id);
     return true;
   }
 
@@ -163,8 +190,8 @@ const sessionMiddleware = (req, res, next) => {
     console.log(`[Session] Created: ${sessionId}`);
   }
 
-  req.sessionId = sessionId;
-  req.session   = store.get(sessionId);
+  req.sessionId   = sessionId;
+  req.chatSession = store.get(sessionId);
 
   res.setHeader('x-session-id', sessionId);
   next();

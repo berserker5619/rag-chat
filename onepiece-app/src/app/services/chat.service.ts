@@ -1,8 +1,10 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, BehaviorSubject } from 'rxjs';
+import { distinctUntilChanged, map } from 'rxjs/operators';
 import { io, Socket } from 'socket.io-client';
 import { environment } from '../../environments/environment';
+import { AuthService } from './auth.service';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
@@ -24,6 +26,7 @@ export interface Message {
     cached     ?: boolean;
     agentMode  ?: boolean;
     agentSteps ?: AgentStep[];
+    universe   ?: Universe;
 }
 
 export interface ChatResponse {
@@ -58,12 +61,18 @@ export interface Bookmark {
     timestamp: string;
 }
 
+const WELCOME_CONTENT = '👋 Welcome to OtakuAI!\n\nI know One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, and Death Note.\n\nPick a universe tab to focus, or keep All for cross-anime questions.\n\nTip: Tap ⚡ Agent Mode for deep cross-universe comparisons — the AI reasons step by step across all wikis.';
+
 // ── Service ───────────────────────────────────────────────────────────────────
 
 @Injectable({ providedIn: 'root' })
 export class ChatService {
     private apiUrl    = environment.apiUrl;
     private sessionId = '';
+
+    // ── Per-universe message storage ───────────────────────────────────────────
+    private universeMessages = new Map<Universe, Message[]>();
+    private activeStreamingUniverse: Universe = 'all';
 
     // ── State ─────────────────────────────────────────────────────────────────
     private messagesSubject      = new BehaviorSubject<Message[]>([]);
@@ -86,21 +95,42 @@ export class ChatService {
 
     get bookmarks(): Bookmark[] { return this.bookmarksSubject.value; }
     get recentQuestions(): string[] { return this.recentSubject.value; }
-
     get isAgentMode(): boolean { return this.agentModeSubject.value; }
     get currentUniverse(): Universe { return this.universeSubject.value; }
 
-    // ── Time-rotating API key (HMAC-SHA256 of secret + current hour) ──────────
+    // ── Time-rotating API key ──────────────────────────────────────────────────
     private currentApiKey = '';
     private keyTimer: any;
 
     // ── Socket ────────────────────────────────────────────────────────────────
     private socket!: Socket;
 
-    constructor(private http: HttpClient) {
+    constructor(private http: HttpClient, private authService: AuthService) {
         this.refreshApiKey().then(() => this.initSocket());
         this.loadSession();
         this.loadPersisted();
+
+        // React to auth state changes (login, logout, or app start with existing session)
+        this.authService.user$.pipe(
+            map(u => u?.id ?? null),
+            distinctUntilChanged()
+        ).subscribe(userId => {
+            if (userId) {
+                // Logged in (or app started with saved session):
+                // Link the SQLite chat session to the MongoDB user via HTTP (reliable on Android),
+                // then pull down the full history.
+                this.linkSession();
+                this.restoreMongoHistory();
+            } else if (this.historyLoadedSubject.value) {
+                // Transitioned from logged-in to logged-out — clear chat and start fresh
+                this.clearAllMessages();
+                this.sessionId = '';
+                localStorage.removeItem('sessionId');
+                this.reconnectSocket();
+                this.historyLoadedSubject.next(false);
+                setTimeout(() => this.historyLoadedSubject.next(true), 50);
+            }
+        });
     }
 
     private initSocket(): void {
@@ -111,6 +141,7 @@ export class ChatService {
             }),
             extraHeaders        : { 'ngrok-skip-browser-warning': 'true' },
             transports          : ['websocket'],
+            withCredentials     : true,
             reconnection        : true,
             reconnectionDelay   : 1000,
             reconnectionAttempts: Infinity,
@@ -127,6 +158,31 @@ export class ChatService {
         this.socket.on('connect_error', (err: Error) => {
             console.error('[Socket] Connection error:', err.message);
         });
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && !this.socket.connected) this.socket.connect();
+        });
+        document.addEventListener('resume', () => {
+            if (!this.socket.connected) this.socket.connect();
+        });
+    }
+
+    private reconnectSocket(): void {
+        if (!this.socket) return;
+        this.socket.disconnect();
+        this.socket.connect();
+    }
+
+    private linkSession(): void {
+        if (!this.sessionId) return;
+        // HTTP is reliable on Capacitor Android (CapacitorCookies patches it).
+        // This links the SQLite chat session to the logged-in MongoDB user so
+        // every subsequent message is persisted to MongoDB.
+        this.http.post(
+            `${this.apiUrl}/auth/link-session`,
+            {},
+            { headers: this.getHeaders(), withCredentials: true }
+        ).subscribe({ error: () => {} });
     }
 
     private async refreshApiKey(): Promise<void> {
@@ -143,7 +199,6 @@ export class ChatService {
             .join('')
             .slice(0, 32);
 
-        // Schedule next refresh at the top of the next hour
         const msUntilNextHour = 3_600_000 - (Date.now() % 3_600_000);
         clearTimeout(this.keyTimer);
         this.keyTimer = setTimeout(() => this.refreshApiKey(), msUntilNextHour);
@@ -155,10 +210,13 @@ export class ChatService {
         this.sessionId = localStorage.getItem('sessionId') || '';
         const saved = localStorage.getItem('selectedUniverse') as Universe;
         if (saved) this.universeSubject.next(saved);
-        if (this.sessionId) {
+        // For logged-in users MongoDB is the source of truth — skip SQLite restore
+        if (this.sessionId && !this.authService.isLoggedIn) {
             await this.restoreHistory();
         }
-        this.historyLoadedSubject.next(true);
+        if (!this.authService.isLoggedIn) {
+            this.historyLoadedSubject.next(true);
+        }
     }
 
     private loadPersisted() {
@@ -216,9 +274,14 @@ export class ChatService {
             if (!res.ok) return;
             const data = await res.json();
             if (data.messages?.length > 0) {
-                this.messagesSubject.next(data.messages.map((m: any) => ({
-                    ...m, timestamp: new Date(m.timestamp)
-                })));
+                // SQLite messages have no universe — put them all in 'all'
+                const msgs: Message[] = data.messages.map((m: any) => ({
+                    ...m, timestamp: new Date(m.timestamp), universe: 'all' as Universe
+                }));
+                this.universeMessages.set('all', msgs);
+                if (this.universeSubject.value === 'all') {
+                    this.messagesSubject.next(msgs);
+                }
             } else {
                 localStorage.removeItem('sessionId');
                 this.sessionId = '';
@@ -226,6 +289,35 @@ export class ChatService {
         } catch {
             // Server unreachable — fresh start
         }
+    }
+
+    private restoreMongoHistory(): void {
+        this.authService.loadHistory().subscribe({
+            next: res => {
+                if (res.history?.length) {
+                    // Group messages by universe
+                    const grouped = new Map<Universe, Message[]>();
+                    for (const m of res.history) {
+                        const universe = (m.universe || 'all') as Universe;
+                        if (!grouped.has(universe)) grouped.set(universe, []);
+                        grouped.get(universe)!.push({
+                            id       : this.generateId(),
+                            role     : m.role as 'user' | 'assistant',
+                            content  : m.content,
+                            sources  : [],
+                            timestamp: new Date(m.timestamp),
+                            universe,
+                        });
+                    }
+                    this.universeMessages = grouped;
+                    // Emit current universe's messages
+                    const current = this.universeMessages.get(this.universeSubject.value) || [];
+                    this.messagesSubject.next(current);
+                }
+                this.historyLoadedSubject.next(true);
+            },
+            error: () => { this.historyLoadedSubject.next(true); }
+        });
     }
 
     private saveSession(sessionId: string) {
@@ -249,6 +341,8 @@ export class ChatService {
     setUniverse(universe: Universe) {
         this.universeSubject.next(universe);
         localStorage.setItem('selectedUniverse', universe);
+        const msgs = this.universeMessages.get(universe) || [];
+        this.messagesSubject.next(msgs);
     }
 
     toggleAgentMode() {
@@ -263,18 +357,62 @@ export class ChatService {
 
     private readonly MAX_MESSAGES = 50;
 
+    private getCurrentUniverseMessages(): Message[] {
+        return this.universeMessages.get(this.universeSubject.value) || [];
+    }
+
+    private setCurrentUniverseMessages(msgs: Message[]) {
+        const universe = this.universeSubject.value;
+        const trimmed  = msgs.length > this.MAX_MESSAGES ? msgs.slice(-this.MAX_MESSAGES) : msgs;
+        this.universeMessages.set(universe, trimmed);
+        this.messagesSubject.next(trimmed);
+    }
+
     private addMessage(message: Message) {
-        const current = this.messagesSubject.value;
-        const next    = [...current, message];
-        this.messagesSubject.next(next.length > this.MAX_MESSAGES ? next.slice(-this.MAX_MESSAGES) : next);
+        const current = this.getCurrentUniverseMessages();
+        this.setCurrentUniverseMessages([...current, message]);
     }
 
     private updateLastMessage(update: Partial<Message>) {
-        const current = this.messagesSubject.value;
-        const updated = [...current];
-        const lastIdx = updated.length - 1;
+        // Always update in the universe that was active when streaming started
+        const universe = this.activeStreamingUniverse;
+        const current  = this.universeMessages.get(universe) || [];
+        const updated  = [...current];
+        const lastIdx  = updated.length - 1;
         if (lastIdx >= 0) updated[lastIdx] = { ...updated[lastIdx], ...update };
-        this.messagesSubject.next(updated);
+        const trimmed = updated.length > this.MAX_MESSAGES ? updated.slice(-this.MAX_MESSAGES) : updated;
+        this.universeMessages.set(universe, trimmed);
+        // Only emit if this is still the active universe
+        if (universe === this.universeSubject.value) {
+            this.messagesSubject.next(trimmed);
+        }
+    }
+
+    addWelcomeMessage() {
+        if (this.getCurrentUniverseMessages().length === 0) {
+            this.addMessage({
+                id       : 'welcome',
+                role     : 'assistant',
+                content  : WELCOME_CONTENT,
+                sources  : [],
+                timestamp: new Date(),
+            });
+        }
+    }
+
+    // ── Clear messages ────────────────────────────────────────────────────────
+
+    clearMessages() {
+        // Clear only current universe
+        this.universeMessages.delete(this.universeSubject.value);
+        this.messagesSubject.next([]);
+        this.errorSubject.next('');
+    }
+
+    clearAllMessages() {
+        this.universeMessages.clear();
+        this.messagesSubject.next([]);
+        this.errorSubject.next('');
     }
 
     // ── Send message ──────────────────────────────────────────────────────────
@@ -282,17 +420,20 @@ export class ChatService {
     async sendMessage(question: string): Promise<void> {
         if (!question.trim()) return;
         this.addRecent(question.trim());
+        this.activeStreamingUniverse = this.universeSubject.value;
 
         this.errorSubject.next('');
         this.loadingSubject.next(true);
 
         this.addMessage({
             id: this.generateId(), role: 'user',
-            content: question, sources: [], timestamp: new Date()
+            content: question, sources: [], timestamp: new Date(),
+            universe: this.activeStreamingUniverse,
         });
         this.addMessage({
             id: this.generateId(), role: 'assistant',
-            content: '', sources: [], timestamp: new Date(), streaming: true
+            content: '', sources: [], timestamp: new Date(), streaming: true,
+            universe: this.activeStreamingUniverse,
         });
 
         try {
@@ -311,18 +452,21 @@ export class ChatService {
     async sendAgentMessage(question: string): Promise<void> {
         if (!question.trim()) return;
         this.addRecent(question.trim());
+        this.activeStreamingUniverse = this.universeSubject.value;
 
         this.errorSubject.next('');
         this.loadingSubject.next(true);
 
         this.addMessage({
             id: this.generateId(), role: 'user',
-            content: question, sources: [], timestamp: new Date()
+            content: question, sources: [], timestamp: new Date(),
+            universe: this.activeStreamingUniverse,
         });
         this.addMessage({
             id: this.generateId(), role: 'assistant',
             content: '', sources: [], timestamp: new Date(),
-            streaming: true, agentMode: true, agentSteps: []
+            streaming: true, agentMode: true, agentSteps: [],
+            universe: this.activeStreamingUniverse,
         });
 
         try {
@@ -336,7 +480,7 @@ export class ChatService {
         }
     }
 
-    // ── Socket chat request (streaming tokens) ────────────────────────────────
+    // ── Socket chat request ────────────────────────────────────────────────────
 
     private chatRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
@@ -344,8 +488,8 @@ export class ChatService {
             const timeoutId = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 120_000);
 
             const onToken = ({ token }: { token: string }) => {
-                const last = this.messagesSubject.value[this.messagesSubject.value.length - 1];
-                if (last) this.updateLastMessage({ content: (last.content || '') + token });
+                const last = this.universeMessages.get(this.activeStreamingUniverse);
+                if (last) this.updateLastMessage({ content: ((last[last.length - 1]?.content) || '') + token });
             };
             const onSources = ({ sources }: { sources: string[] }) => {
                 this.updateLastMessage({ sources });
@@ -374,7 +518,7 @@ export class ChatService {
         });
     }
 
-    // ── Socket agent request (streaming steps) ────────────────────────────────
+    // ── Socket agent request ──────────────────────────────────────────────────
 
     private agentRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
@@ -382,7 +526,8 @@ export class ChatService {
             const timeoutId = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 600_000);
 
             const onStep = (step: AgentStep) => {
-                const last = this.messagesSubject.value[this.messagesSubject.value.length - 1];
+                const msgs = this.universeMessages.get(this.activeStreamingUniverse) || [];
+                const last = msgs[msgs.length - 1];
                 if (!last) return;
                 const steps   = [...(last.agentSteps || []), step];
                 const content = step.type === 'final_answer' ? (step.content || '') : last.content;
@@ -427,11 +572,6 @@ export class ChatService {
 
     clearSession(): Observable<any> {
         return this.http.delete(`${this.apiUrl}/chat/session`, { headers: this.getHeaders() });
-    }
-
-    clearMessages() {
-        this.messagesSubject.next([]);
-        this.errorSubject.next('');
     }
 
     getSessionId(): string { return this.sessionId; }

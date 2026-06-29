@@ -198,4 +198,85 @@ describe('ChatService', () => {
       expect(service.isBookmarked('check2')).toBe(false);
     });
   });
+
+  // ── clearMessages() ───────────────────────────────────────────────────────────
+
+  describe('clearMessages()', () => {
+    it('empties the messages array', () => {
+      (service as any).messagesSubject.next([makeMessage({ id: 'm1' }), makeMessage({ id: 'm2' })]);
+      service.clearMessages();
+      expect((service as any).messagesSubject.value).toHaveLength(0);
+    });
+
+    it('clears the error string', () => {
+      (service as any).errorSubject.next('something went wrong');
+      service.clearMessages();
+      expect((service as any).errorSubject.value).toBe('');
+    });
+
+    it('emits an empty array via messages$', (done) => {
+      (service as any).messagesSubject.next([makeMessage()]);
+      service.messages$.subscribe(msgs => {
+        if (msgs.length === 0) { done(); }
+      });
+      service.clearMessages();
+    });
+
+    it('is idempotent when called on an already-empty list', () => {
+      expect(() => service.clearMessages()).not.toThrow();
+      expect((service as any).messagesSubject.value).toHaveLength(0);
+    });
+  });
+
+  // ── toggleAgentMode() ─────────────────────────────────────────────────────────
+
+  describe('toggleAgentMode()', () => {
+    it('flips isAgentMode from false to true', () => {
+      expect(service.isAgentMode).toBe(false);
+      service.toggleAgentMode();
+      expect(service.isAgentMode).toBe(true);
+    });
+
+    it('flips isAgentMode back to false on a second call', () => {
+      service.toggleAgentMode();
+      service.toggleAgentMode();
+      expect(service.isAgentMode).toBe(false);
+    });
+
+    it('emits true via agentMode$ after first toggle', (done) => {
+      service.agentMode$.subscribe(v => {
+        if (v === true) { done(); }
+      });
+      service.toggleAgentMode();
+    });
+
+    it('emits false via agentMode$ after two toggles', (done) => {
+      let count = 0;
+      service.agentMode$.subscribe(v => {
+        count++;
+        if (count === 3 && v === false) { done(); }
+      });
+      service.toggleAgentMode(); // false → true  (count=2)
+      service.toggleAgentMode(); // true  → false (count=3)
+    });
+  });
+
+  // ── getSessionId() ────────────────────────────────────────────────────────────
+
+  describe('getSessionId()', () => {
+    it('returns empty string when no session has been saved', () => {
+      expect(service.getSessionId()).toBe('');
+    });
+
+    it('returns the session id after it has been saved internally', () => {
+      (service as any).saveSession('sess-xyz-999');
+      expect(service.getSessionId()).toBe('sess-xyz-999');
+    });
+
+    it('reflects the most recently saved session id', () => {
+      (service as any).saveSession('first');
+      (service as any).saveSession('second');
+      expect(service.getSessionId()).toBe('second');
+    });
+  });
 });

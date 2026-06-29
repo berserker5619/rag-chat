@@ -1,2 +1,72 @@
-// For information on how to create your own theme, please refer to:
-// https://ionicframework.com/docs/theming/
+// ── App design tokens ─────────────────────────────────────────────────────────
+//
+// Dark is the default (app is designed dark-first).
+// Light mode overrides follow in the @media block.
+// ─────────────────────────────────────────────────────────────────────────────
+
+:root {
+  // Backgrounds
+  --c-bg       : #0a0a12;
+  --c-surface  : #12121e;
+  --c-surface-2: #1a1a2e;
+  --c-border   : #1e1e3a;
+
+  // Text
+  --c-text : #e8e8ff;
+  --c-muted: #5a5a8a;
+
+  // Accents
+  --c-blue  : #00d4ff;
+  --c-pink  : #ff0080;
+  --c-purple: #7c3aed;
+  --c-cyan  : #00ffcc;
+
+  // RGB triplets for rgba() usage
+  --c-blue-rgb  : 0, 212, 255;
+  --c-pink-rgb  : 255, 0, 128;
+  --c-purple-rgb: 124, 58, 237;
+  --c-cyan-rgb  : 0, 255, 204;
+
+  // User message gradient
+  --c-user-from: #7c3aed;
+  --c-user-to  : #ff0080;
+
+  // Map into Ionic variables
+  --ion-background-color    : var(--c-bg);
+  --ion-background-color-rgb: 10, 10, 18;
+  --ion-text-color          : var(--c-text);
+  --ion-text-color-rgb      : 232, 232, 255;
+}
+
+// ── Light mode ────────────────────────────────────────────────────────────────
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --c-bg       : #f4f5f8;
+    --c-surface  : #ffffff;
+    --c-surface-2: #f0f0ff;
+    --c-border   : #dcdcf0;
+
+    --c-text : #1a1a2e;
+    --c-muted: #8888aa;
+
+    // Toned-down accents readable on light backgrounds
+    --c-blue  : #0066cc;
+    --c-pink  : #cc0066;
+    --c-purple: #7c3aed;
+    --c-cyan  : #007799;
+
+    --c-blue-rgb  : 0, 102, 204;
+    --c-pink-rgb  : 204, 0, 102;
+    --c-purple-rgb: 124, 58, 237;
+    --c-cyan-rgb  : 0, 119, 153;
+
+    --c-user-from: #7c3aed;
+    --c-user-to  : #cc0066;
+
+    --ion-background-color    : var(--c-bg);
+    --ion-background-color-rgb: 244, 245, 248;
+    --ion-text-color          : var(--c-text);
+    --ion-text-color-rgb      : 26, 26, 46;
+  }
+}

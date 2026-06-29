@@ -71,7 +71,7 @@ const chat = async (question, history = [], universe = 'all') => {
 const chatStream = async (question, history = [], universe = 'all') => {
   const response = await ragClient.post('/chat/stream', {
     question,
-    history,
+    history : history.map(m => ({ role: m.role, content: m.content.slice(0, 9000) })),
     universe
   }, {
     responseType: 'stream',
@@ -92,7 +92,11 @@ const agentChat = async (question, history = [], universe = 'all') => {
 // ── Agent stream ────────────────────────────────────────────────────────────
 
 const agentStream = async (question, history = [], universe = 'all') => {
-  const response = await ragClient.post('/agent/stream', { question, history, universe }, {
+  const response = await ragClient.post('/agent/stream', {
+    question,
+    history : history.map(m => ({ role: m.role, content: m.content.slice(0, 9000) })),
+    universe
+  }, {
     responseType: 'stream',
     timeout     : 600000
   });

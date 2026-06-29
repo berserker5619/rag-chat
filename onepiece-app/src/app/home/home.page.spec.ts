@@ -7,8 +7,10 @@
  */
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
+import { provideRouter, Router } from '@angular/router';
 import { HomePage } from './home.page';
 import { ChatService, Message, Universe, Bookmark } from '../services/chat.service';
+import { AuthService } from '../services/auth.service';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -58,6 +60,12 @@ const mockCtrl = () => ({
   create: jest.fn().mockResolvedValue({ present: jest.fn() }),
 });
 
+const mockAuthService = {
+  user$      : of(null),
+  isLoggedIn : false,
+  currentUser: null,
+};
+
 // ── Suite ─────────────────────────────────────────────────────────────────────
 
 describe('HomePage', () => {
@@ -70,7 +78,9 @@ describe('HomePage', () => {
     await TestBed.configureTestingModule({
       imports  : [HomePage],
       providers: [
-        { provide: ChatService, useValue: chatService },
+        provideRouter([]),
+        { provide: ChatService,  useValue: chatService    },
+        { provide: AuthService,  useValue: mockAuthService },
         // Provide Ionic controllers using their class tokens but with mock values.
         // We import the class tokens lazily to avoid triggering the ionicons ESM
         // resolution at module-load time.
@@ -194,6 +204,112 @@ describe('HomePage', () => {
 
       expect(component.isStepsExpanded('a')).toBe(true);
       expect(component.isStepsExpanded('b')).toBe(false);
+    });
+  });
+
+  // ── Computed properties ───────────────────────────────────────────────────────
+
+  describe('computed properties', () => {
+    it('charCount returns the length of the question', () => {
+      component.question = 'hello';
+      expect(component.charCount).toBe(5);
+    });
+
+    it('charCount is 0 for an empty question', () => {
+      component.question = '';
+      expect(component.charCount).toBe(0);
+    });
+
+    it('showCounter is false when charCount is exactly 400', () => {
+      component.question = 'a'.repeat(400);
+      expect(component.showCounter).toBe(false);
+    });
+
+    it('showCounter is true when charCount exceeds 400', () => {
+      component.question = 'a'.repeat(401);
+      expect(component.showCounter).toBe(true);
+    });
+
+    it('charsLeft is 500 when question is empty', () => {
+      component.question = '';
+      expect(component.charsLeft).toBe(500);
+    });
+
+    it('charsLeft decreases as question grows', () => {
+      component.question = 'a'.repeat(100);
+      expect(component.charsLeft).toBe(400);
+    });
+
+    it('charsLeft is 0 at maxLength', () => {
+      component.question = 'a'.repeat(500);
+      expect(component.charsLeft).toBe(0);
+    });
+  });
+
+  // ── isLastStreaming ───────────────────────────────────────────────────────────
+
+  describe('isLastStreaming', () => {
+    it('is false when messages is empty', () => {
+      component.messages = [];
+      expect(component.isLastStreaming).toBe(false);
+    });
+
+    it('is false when the last message has no streaming flag', () => {
+      component.messages = [makeMsg({ streaming: undefined })];
+      expect(component.isLastStreaming).toBe(false);
+    });
+
+    it('is false when the last message has streaming=false', () => {
+      component.messages = [makeMsg({ streaming: false })];
+      expect(component.isLastStreaming).toBe(false);
+    });
+
+    it('is true when the last message has streaming=true', () => {
+      component.messages = [makeMsg({ streaming: true })];
+      expect(component.isLastStreaming).toBe(true);
+    });
+
+    it('only checks the last message, not earlier ones', () => {
+      component.messages = [
+        makeMsg({ id: 'a', streaming: true  }),
+        makeMsg({ id: 'b', streaming: false }),
+      ];
+      expect(component.isLastStreaming).toBe(false);
+    });
+
+    it('is true even with multiple messages when the last is streaming', () => {
+      component.messages = [
+        makeMsg({ id: 'a', streaming: false }),
+        makeMsg({ id: 'b', streaming: true  }),
+      ];
+      expect(component.isLastStreaming).toBe(true);
+    });
+  });
+
+  // ── goToProfile() ─────────────────────────────────────────────────────────────
+
+  describe('goToProfile()', () => {
+    let navigate: jest.SpyInstance;
+
+    beforeEach(() => {
+      const router = TestBed.inject(Router);
+      navigate = jest.spyOn(router, 'navigate').mockResolvedValue(true);
+    });
+
+    it('navigates to /login when not logged in', () => {
+      component.goToProfile();
+      expect(navigate).toHaveBeenCalledWith(['/login']);
+    });
+
+    it('navigates to /profile when logged in', () => {
+      (component as any).authService = { ...mockAuthService, isLoggedIn: true };
+      component.goToProfile();
+      expect(navigate).toHaveBeenCalledWith(['/profile']);
+    });
+
+    it('never navigates to both /login and /profile in the same call', () => {
+      component.goToProfile();
+      expect(navigate).toHaveBeenCalledTimes(1);
     });
   });
 });

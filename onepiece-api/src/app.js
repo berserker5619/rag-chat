@@ -7,8 +7,10 @@ const { v4: uuidv4 } = require('uuid');
 
 const logger                = require('./middleware/logger');
 const { sessionMiddleware } = require('./middleware/session');
+const authSession           = require('./middleware/authSession');
 const healthRoutes          = require('./routes/health');
 const chatRoutes            = require('./routes/chat');
+const authRoutes            = require('./routes/auth');
 
 const app = express();
 
@@ -47,7 +49,7 @@ app.use(cors({
     if (process.env.NODE_ENV === 'development') return callback(null, true);
     callback(new Error(`CORS blocked: ${origin}`));
   },
-  methods      : ['GET', 'POST', 'DELETE', 'OPTIONS', 'HEAD'],
+  methods      : ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
   allowedHeaders: [
     'Content-Type',
     'Authorization',
@@ -57,7 +59,7 @@ app.use(cors({
     'ngrok-skip-browser-warning',
     'Access-Control-Allow-Origin'
   ],
-  exposedHeaders: ['x-session-id', 'x-request-id'],
+  exposedHeaders: ['x-session-id', 'x-request-id', 'set-cookie'],
   credentials  : true,
   preflightContinue: false,
   optionsSuccessStatus: 204
@@ -121,11 +123,19 @@ app.use('/chat', (req, res, next) => {
   res.status(401).json({ error: 'Unauthorized' });
 });
 
-// ── Session ─────────────────────────────────────────────────────────────────
+// ── Auth session (MongoDB, HttpOnly cookie) ──────────────────────────────────
+app.use(authSession);
+
+// ── Chat session (SQLite, x-session-id header) ───────────────────────────────
 app.use(sessionMiddleware);
+
+// ── Stricter rate limit for auth endpoints ───────────────────────────────────
+app.use('/auth/register', rateLimit({ windowMs: 60000, max: 5,  message: { error: 'Too many attempts' } }));
+app.use('/auth/login',    rateLimit({ windowMs: 60000, max: 10, message: { error: 'Too many attempts' } }));
 
 // ── Routes ──────────────────────────────────────────────────────────────────
 app.use('/health', healthRoutes);
+app.use('/auth',   authRoutes);
 app.use('/chat',   chatRoutes);
 
 // ── Root ────────────────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 
     <ion-title>
       <div class="title-wrap">
-        <span class="title-logo">⚔️</span>
+        <img src="assets/icon/favicon.png" class="title-logo-img" alt="OtakuAI">
         <span class="title-text">OtakuAI</span>
         <span class="title-badge">BETA</span>
       </div>
@@ -21,6 +21,9 @@
       </ion-button>
       <ion-button (click)="clearChat()" fill="clear">
         <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
+      <ion-button (click)="goToProfile()" fill="clear">
+        <ion-icon name="person-circle-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
     </ion-buttons>
 
@@ -62,10 +65,15 @@
       <div class="empty-icon">{{ activeUniverse.emoji }}</div>
       <h2 class="empty-title">OtakuAI</h2>
       <p class="empty-sub">Ask anything about {{ activeUniverse.label === 'All' ? 'anime & manga' : activeUniverse.label }}</p>
+      <div class="empty-chips-label">
+        <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
+        {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
+      </div>
       <div class="empty-chips">
         <span
-          *ngFor="let chip of activeUniverse.chips"
+          *ngFor="let chip of activeChips"
           class="chip"
+          [class.agent-chip]="agentMode"
           (click)="askChip(chip)">
           {{ chip }}
         </span>
@@ -191,6 +199,23 @@
       </div>
 
     </ng-container>
+
+    <!-- Chips shown below the welcome message -->
+    <div *ngIf="isWelcomeOnly" class="welcome-chips">
+      <div class="empty-chips-label">
+        <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
+        {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
+      </div>
+      <div class="empty-chips">
+        <span
+          *ngFor="let chip of activeChips"
+          class="chip"
+          [class.agent-chip]="agentMode"
+          (click)="askChip(chip)">
+          {{ chip }}
+        </span>
+      </div>
+    </div>
 
     <div style="height: 16px"></div>
 

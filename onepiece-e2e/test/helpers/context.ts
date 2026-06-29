@@ -10,7 +10,7 @@
 // Call switchToNative() when you need to dismiss Android system dialogs.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const WEBVIEW_READY_TIMEOUT = 20_000; // ms to wait for WebView to initialize
+const WEBVIEW_READY_TIMEOUT = 40_000; // ms to wait for WebView to initialize
 const WEBVIEW_POLL_INTERVAL = 1_000;
 
 /**
