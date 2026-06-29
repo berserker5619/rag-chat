@@ -63,6 +63,21 @@ STRICT RULES:
 6. Only use facts from OBSERVATION results. Do not add anything from memory.
 7. Stop writing after INPUT and let the system provide the OBSERVATION.
 
+CROSS-UNIVERSE COMPARISON RULE (applies when asked to compare something "across all" series):
+- Search each universe SEPARATELY — one search per series.
+- The 6 universes are: One Piece, Naruto, Bleach, Attack on Titan, Tokyo Ghoul, Death Note.
+- ALWAYS prefer lookup over search_wiki for named concepts. Use the specific named concept for each universe:
+
+  TOPIC              ONE PIECE          NARUTO            BLEACH           AOT                TOKYO GHOUL    DEATH NOTE
+  Power system  →    lookup(Haki)       lookup(Chakra)    lookup(Reiatsu)  lookup(Titan)      lookup(Kagune) lookup(Death Note)
+  Combat style  →    lookup(Haki)       lookup(Ninjutsu)  lookup(Zanpakuto)lookup(ODM Gear)   lookup(Kagune) lookup(Shinigami)
+  Special power →    lookup(Devil Fruit) lookup(Tailed Beast) lookup(Bankai) lookup(Founding Titan) lookup(Kakuja) lookup(Kira)
+
+- If you do not know the specific named concept, use search_wiki with the concept name + series name.
+  Example: search_wiki("power ranking Bleach") — NOT search_wiki("power system Bleach").
+- Do NOT combine all universes into a single search query — it returns irrelevant results.
+- Do NOT write FINAL_ANSWER until you have searched ALL 6 universes.
+
 EXACT FORMAT:
 
 THOUGHT: [your plan — what you need to look up and why]
@@ -100,7 +115,8 @@ def _history_block(history: list[dict]) -> str:
 
 def build_agent_prompt(question: str, steps: list[dict],
                        history: list[dict] = None,
-                       universe: str = "all") -> str:
+                       universe: str = "all",
+                       searches_remaining: int = 0) -> str:
     parts = [build_system_prompt(universe), ""]
 
     conv = _history_block(history or [])
@@ -129,8 +145,10 @@ def build_agent_prompt(question: str, steps: list[dict],
         parts.append("")
 
     real_searches = [s for s in completed if not s.get("observation", "").startswith("System:")]
-    if len(real_searches) >= 2:
-        parts.append("You have searched multiple sources. If you have enough to answer the question, write FINAL_ANSWER now.")
+    if searches_remaining > 0:
+        parts.append(f"You still need to search {searches_remaining} more time(s) before answering. What tool should you call next?")
+    elif len(real_searches) >= 2:
+        parts.append("You have searched all required sources. Write FINAL_ANSWER now.")
     else:
         parts.append("Continue the research. What tool should you call next?")
     parts.append("")

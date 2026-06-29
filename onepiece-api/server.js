@@ -1,7 +1,8 @@
 require('dotenv').config();
 
-const app  = require('./src/app');
-const PORT = process.env.PORT || 3000;
+const app              = require('./src/app');
+const { initSocket }   = require('./src/socket');
+const PORT             = process.env.PORT || 3000;
 
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('='.repeat(55));
@@ -12,6 +13,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`  Environment: ${process.env.NODE_ENV}`);
   console.log('='.repeat(55));
 });
+
+initSocket(server);
 
 // ── Graceful shutdown ───────────────────────────────────────────────────────
 

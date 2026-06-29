@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable, BehaviorSubject, firstValueFrom } from 'rxjs';
-import { timeout } from 'rxjs/operators';
+import { Observable, BehaviorSubject } from 'rxjs';
+import { io, Socket } from 'socket.io-client';
 import { environment } from '../../environments/environment';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
@@ -94,10 +94,39 @@ export class ChatService {
     private currentApiKey = '';
     private keyTimer: any;
 
+    // ── Socket ────────────────────────────────────────────────────────────────
+    private socket!: Socket;
+
     constructor(private http: HttpClient) {
-        this.refreshApiKey();
+        this.refreshApiKey().then(() => this.initSocket());
         this.loadSession();
         this.loadPersisted();
+    }
+
+    private initSocket(): void {
+        this.socket = io(this.apiUrl, {
+            auth: (cb: Function) => cb({
+                apiKey   : this.currentApiKey,
+                sessionId: this.sessionId,
+            }),
+            extraHeaders        : { 'ngrok-skip-browser-warning': 'true' },
+            transports          : ['websocket'],
+            reconnection        : true,
+            reconnectionDelay   : 1000,
+            reconnectionAttempts: Infinity,
+        });
+
+        this.socket.on('connect', () => {
+            console.log('[Socket] Connected:', this.socket.id);
+        });
+
+        this.socket.on('session', ({ sessionId }: { sessionId: string }) => {
+            if (sessionId && sessionId !== this.sessionId) this.saveSession(sessionId);
+        });
+
+        this.socket.on('connect_error', (err: Error) => {
+            console.error('[Socket] Connection error:', err.message);
+        });
     }
 
     private async refreshApiKey(): Promise<void> {
@@ -307,47 +336,82 @@ export class ChatService {
         }
     }
 
-    // ── Non-streaming chat request ────────────────────────────────────────────
+    // ── Socket chat request (streaming tokens) ────────────────────────────────
 
     private chatRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
-        return firstValueFrom(
-            this.http.post<ChatResponse>(
-                `${this.apiUrl}/chat`,
-                { question, universe },
-                { headers: this.getHeaders(), observe: 'response' }
-            ).pipe(timeout(120000))
-        ).then(res => {
-            const sid = res.headers.get('x-session-id');
-            if (sid) this.saveSession(sid);
-            this.updateLastMessage({
-                content  : res.body?.answer || '',
-                sources  : res.body?.sources || [],
-                streaming: false
-            });
+        return new Promise((resolve, reject) => {
+            const timeoutId = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 120_000);
+
+            const onToken = ({ token }: { token: string }) => {
+                const last = this.messagesSubject.value[this.messagesSubject.value.length - 1];
+                if (last) this.updateLastMessage({ content: (last.content || '') + token });
+            };
+            const onSources = ({ sources }: { sources: string[] }) => {
+                this.updateLastMessage({ sources });
+            };
+            const onDone = () => {
+                clearTimeout(timeoutId); cleanup();
+                this.updateLastMessage({ streaming: false });
+                resolve();
+            };
+            const onError = ({ message }: { message: string }) => {
+                clearTimeout(timeoutId); cleanup();
+                reject(new Error(message));
+            };
+            const cleanup = () => {
+                this.socket.off('token', onToken);
+                this.socket.off('sources', onSources);
+                this.socket.off('done', onDone);
+                this.socket.off('stream_error', onError);
+            };
+
+            this.socket.on('token', onToken);
+            this.socket.on('sources', onSources);
+            this.socket.on('done', onDone);
+            this.socket.on('stream_error', onError);
+            this.socket.emit('chat', { question, universe });
         });
     }
 
-    // ── Non-streaming agent request ───────────────────────────────────────────
+    // ── Socket agent request (streaming steps) ────────────────────────────────
 
     private agentRequest(question: string): Promise<void> {
         const universe = this.universeSubject.value;
-        return firstValueFrom(
-            this.http.post<any>(
-                `${this.apiUrl}/chat/agent`,
-                { question, universe },
-                { headers: this.getHeaders(), observe: 'response' }
-            ).pipe(timeout(600000))
-        ).then(res => {
-            const steps: AgentStep[] = (res.body?.steps || []).filter((s: AgentStep) =>
-                ['thought','action','observation','final_answer'].includes(s.type)
-            );
-            this.updateLastMessage({
-                content   : res.body?.answer || '',
-                sources   : res.body?.sources || [],
-                streaming : false,
-                agentSteps: steps
-            });
+        return new Promise((resolve, reject) => {
+            const timeoutId = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 600_000);
+
+            const onStep = (step: AgentStep) => {
+                const last = this.messagesSubject.value[this.messagesSubject.value.length - 1];
+                if (!last) return;
+                const steps   = [...(last.agentSteps || []), step];
+                const content = step.type === 'final_answer' ? (step.content || '') : last.content;
+                this.updateLastMessage({ agentSteps: steps, content });
+            };
+            const onSources = ({ sources }: { sources: string[] }) => {
+                this.updateLastMessage({ sources });
+            };
+            const onDone = () => {
+                clearTimeout(timeoutId); cleanup();
+                this.updateLastMessage({ streaming: false });
+                resolve();
+            };
+            const onError = ({ message }: { message: string }) => {
+                clearTimeout(timeoutId); cleanup();
+                reject(new Error(message));
+            };
+            const cleanup = () => {
+                this.socket.off('step', onStep);
+                this.socket.off('sources', onSources);
+                this.socket.off('done', onDone);
+                this.socket.off('stream_error', onError);
+            };
+
+            this.socket.on('step', onStep);
+            this.socket.on('sources', onSources);
+            this.socket.on('done', onDone);
+            this.socket.on('stream_error', onError);
+            this.socket.emit('agent', { question, universe });
         });
     }
 

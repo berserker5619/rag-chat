@@ -18,7 +18,7 @@ groq_client = Groq(api_key=GROQ_API_KEY)
 
 log = logging.getLogger("agent")
 
-MAX_STEPS     = 8
+MAX_STEPS     = 16
 MAX_OBS_CHARS = 1200
 
 COMPARISON_KEYWORDS = {
@@ -29,14 +29,22 @@ COMPARISON_KEYWORDS = {
     "intelligence", "clever", "genius"
 }
 
-def _max_searches(question: str) -> int:
+CROSS_UNIVERSE_KEYWORDS = {
+    "across all", "all anime", "all series", "all universes", "all shows",
+    "every anime", "each universe", "all of them", "all the", "each series",
+}
+
+def _max_searches(question: str, universe: str = "all") -> int:
     lower = question.lower()
     is_comparison = any(kw in lower for kw in COMPARISON_KEYWORDS)
+    # Cross-universe comparisons need one search per universe (6 total)
+    if universe == "all" and is_comparison and any(kw in lower for kw in CROSS_UNIVERSE_KEYWORDS):
+        return 6
     if not is_comparison:
         return 1
     subject_count = lower.count(',') + lower.count(' and ') + lower.count(' or ') + 1
     if subject_count >= 3:
-        return 3
+        return 4
     return 2
 
 
@@ -126,14 +134,16 @@ def run_agent(question: str, history: list = None,
     all_sources     = []
     history         = history or []
     tool_calls_made = 0
-    search_limit    = _max_searches(question)
+    search_limit    = _max_searches(question, universe)
     _retry_events: list = []
 
     def _on_retry(wait: int):
         _retry_events.append({"type": "status", "content": f"Groq rate limited — retrying in {wait}s…"})
 
     for step_num in range(1, MAX_STEPS + 1):
-        prompt = build_agent_prompt(question, steps, history, universe=universe)
+        searches_remaining = max(0, search_limit - tool_calls_made)
+        prompt = build_agent_prompt(question, steps, history, universe=universe,
+                                    searches_remaining=searches_remaining)
         log.info(f"Agent step {step_num}/{MAX_STEPS} [universe={universe}]")
 
         try:
