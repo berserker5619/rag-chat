@@ -12,7 +12,7 @@
 │  👹 AOT  👁️ Tokyo Ghoul  📓 Death Note               │
 │                                                      │
 │  Auth: HttpOnly cookie (auto-sent by WebView)        │
-│  Guest: x-session-id header (SQLite session)         │
+│  Guest: x-device-id header (client UUID)             │
 └─────────────────┬───────────────────────────────────┘
                   │ HTTPS
                   ▼
@@ -36,9 +36,8 @@
 │  • chat event  ──► stream chat answer                │
 │  • agent event ──► stream reasoning steps + answer   │
 │                                                      │
-│  Session stores:                                     │
+│  Session store:                                      │
 │  • express-session + connect-mongo (auth, 30d TTL)   │
-│  • SQLite SessionStore (guest chat, 30min TTL)       │
 │  • Rate limiting, question validation                │
 └──────┬──────────────────┬────────────────────────────┘
        │ HTTP :8000       │
@@ -47,8 +46,8 @@
 │  FastAPI   │    │    MongoDB     │
 │            │    │                │
 │ POST /chat │    │ users          │
-│ POST /agent│    │  chatHistory[] │
-│            │    │  (per-universe)│
+│ POST /agent│    │ chatsessions   │
+│            │    │  (userId+univ) │
 └──────┬─────┘    └────────────────┘
        │
        ├─ Retrieval pipeline
@@ -74,8 +73,8 @@
 - Per-universe message store: `Map<Universe, Message[]>` — switching tabs shows only that universe's messages
 - Sample question chips per universe and per mode (chat vs agent), tappable to send
 - Auth: login/register pages, profile page (edit username, avatar, favorite universe)
-- Guest: chat immediately with ephemeral SQLite session; register to persist history
-- History restore: on login, MongoDB history is loaded and grouped by universe
+- Guest: chat immediately; UUID deviceId auto-generated via `crypto.randomUUID()` and persisted to `localStorage`; sent as `x-device-id` header on every request
+- History restore: on login, `POST /auth/link-session` transfers guest deviceId history to the user account, then MongoDB history is loaded and grouped by universe
 - On logout: all messages cleared, new guest session started
 - Bookmarks, search history, share, offline banner, markdown rendering, haptics
 - Built as Android APK via Capacitor; prod API URL fixed in `environment.prod.ts`
@@ -83,9 +82,10 @@
 ### onepiece-api (Express)
 - BFF (Backend For Frontend) — the app never talks to FastAPI directly
 - **Auth:** express-session + connect-mongo; HttpOnly cookie; 30-day session; bcrypt passwords
-- **Guest sessions:** SQLite SessionStore with `x-session-id` header; 30-min TTL
-- **Link session:** `POST /auth/link-session` associates a guest SQLite session with a MongoDB user so new messages are persisted to both stores
-- Socket.IO: handles `chat` and `agent` events; streams tokens and reasoning steps to client; saves completed Q&A to session store (→ MongoDB for logged-in users)
+- **Guest sessions:** `x-device-id` header carries a client-generated UUID (no server-side SQLite). Middleware reads the header and sets `req.deviceId`. User identity resolved as `req.session?.userId || req.deviceId`.
+- **Chat history:** `ChatSession` MongoDB model keyed by `(userId, universe)`. One document per user+universe combo. `append()` static caps at 100 messages via `$push.$slice`.
+- **Link session:** `POST /auth/link-session { deviceId }` calls `ChatSession.transferGuest(deviceId, userId)` to migrate all guest history to the authenticated user on login.
+- Socket.IO: handles `chat` and `agent` events; streams tokens and reasoning steps to client; saves completed Q&A to MongoDB ChatSession; resolves userId from `socket.request.session?.userId || socket.handshake.auth.deviceId`
 - Validates questions, enforces rate limits per IP, queues concurrent requests
 - Extracts `universe` from Socket.IO payload and forwards it to FastAPI on all routes
 
@@ -190,21 +190,25 @@ Both tools respect the `universe` parameter — retrieval is scoped to the selec
 
 ## Conversation Memory
 
-Two parallel stores; the right one is used depending on auth state:
+One MongoDB `chatsessions` collection handles all users — guest and authenticated:
 
 ```
+Single store (MongoDB ChatSession):
+   Collection: chatsessions
+   Key: { userId, universe }  — one document per user+universe combo
+      └── messages[] capped at 100 via $push.$slice
+
 Guest (no account):
-   SQLite SessionStore (x-session-id header, 30-min TTL)
-      └── sessionId → [ {role, content, universe, timestamp}, ... ]
+   userId = client-generated UUID (crypto.randomUUID()) from localStorage
+   Sent as x-device-id header; server uses it as the ChatSession userId key.
 
 Logged-in user:
-   MongoDB User.chatHistory[]  (capped at 100 entries, per-universe field)
-      └── userId → [ {role, content, universe, timestamp}, ... ]
-   SQLite still used as write-through cache for speed;
-   addMessage() fires MongoDB appendHistory() in the background.
+   userId = MongoDB user._id (string)
+   On login: ChatSession.transferGuest(deviceId, userId) updates all docs
+             where userId == deviceId → sets them to the real userId.
 
 Per request (FastAPI):
-   Express reads last 3 Q&A pairs from the active store
+   Express reads last 3 Q&A pairs from ChatSession for (userId, universe)
       → sends as history[] to FastAPI
          → FastAPI passes to run_agent() / build_prompt()
             → prepended as PREVIOUS CONVERSATION block in prompt
@@ -227,13 +231,14 @@ App start (session check):
   GET /auth/me  → 200 (cookie auto-sent) → restore profile
                → 401 (no/expired cookie)  → guest mode
 
-Socket.IO (after login):
-  POST /auth/link-session { x-session-id: <sqlite-id> }
-     → store.linkUser(sqliteId, userId)
-     → all new messages from that session saved to MongoDB
+On login (guest → authenticated):
+  POST /auth/link-session { deviceId: <client-uuid> }
+     → ChatSession.transferGuest(deviceId, userId)
+     → all ChatSession docs with userId==deviceId reassigned to real userId
+     → guest history seamlessly migrated; no data lost
 
 History sync (login):
-  GET /auth/history → MongoDB chatHistory[] grouped by universe
+  GET /auth/history → MongoDB chatsessions grouped by universe
      → Angular restores per-universe message map
 ```
 
@@ -253,9 +258,11 @@ Note: CapacitorCookies plugin patches the Android WebView HTTP cookie jar. HTTP 
 | ngrok fixed domain | URL never changes on restart — APK doesn't need rebuilding |
 | Express BFF | Keeps session logic out of FastAPI; isolates the mobile app from backend changes |
 | HttpOnly cookie auth | XSS-proof — Angular never sees the token; cookie auto-forwarded by WebView |
-| Two session stores | SQLite for fast guest sessions; MongoDB for persistent user history — clean separation |
+| MongoDB ChatSession per (userId, universe) | Single store for all users (guest + auth); guest uses deviceId as userId; one doc per user+universe; `$push.$slice` caps at 100 messages atomically |
+| Client-generated deviceId (x-device-id) | No server-side SQLite needed; device UUID persisted in localStorage survives logout; `transferGuest()` migrates history on login |
 | Socket.IO for streaming | SSE (EventSource) is unreliable on Capacitor Android WebView; Socket.IO is stable |
 | HTTP link-session endpoint | Android WebView WebSocket handshakes don't reliably forward cookies; HTTP does |
+| ngrok-skip-browser-warning in HTTP interceptor | Plain GET requests (no preflight) from browser User-Agents are intercepted by ngrok and return an HTML warning page — browser blocks response with status 0. Adding this header globally via `authInterceptor` bypasses the interception for all API calls. |
 
 ---
 

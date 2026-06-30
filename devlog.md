@@ -344,3 +344,35 @@ Note: new signature required uninstall of old APK before installing new one.
 - Chips hidden behind welcome message: moved to separate `*ngIf="isWelcomeOnly"` block
 - 422 errors on non-All universe tabs: raised Pydantic `max_length` from 2000 → 10000; added `.slice(0, 9000)` truncation in `rag.js`
 - SQLite restore racing with MongoDB restore: `restoreHistory()` skipped when `authService.isLoggedIn` is true
+
+---
+
+## 2026-06-30
+
+### SQLite removed — MongoDB ChatSession + deviceId guest system
+
+#### 1. SQLite removed, replaced with MongoDB ChatSession
+
+`better-sqlite3` removed from `onepiece-api/package.json`. The old `src/middleware/session.js` (~200 lines of SQLite SessionStore logic — schema creation, `addMessage()`, `getMessages()`, `linkUser()`, session TTL cleanup) is replaced with a 5-line middleware that reads `req.deviceId` from the `x-device-id` request header.
+
+New model: `onepiece-api/src/models/chatSession.js` — one MongoDB document per `(userId, universe)` pair. The `append()` static method uses `$push: { $each: [...], $slice: -100 }` to atomically append and cap at 100 messages with no extra reads. `transferGuest(guestId, userId)` runs a single `updateMany` to reassign all a guest's history documents to the real user on login.
+
+`src/models/user.js` — removed the `chatHistory[]` embedded array and the `appendHistory()` method. User documents now only store account fields; all chat history lives in `chatsessions`.
+
+#### 2. Guest deviceId system
+
+Guests receive a client-generated UUID via `crypto.randomUUID()` stored in `localStorage('deviceId')`. The UUID is sent on every HTTP request as the `x-device-id` header and passed to Socket.IO via `socket.handshake.auth.deviceId`. Server-side user identity is resolved as `req.session?.userId || req.deviceId` (HTTP) and `socket.request.session?.userId || socket.handshake.auth.deviceId` (WebSocket).
+
+On login, the app calls `POST /auth/link-session { deviceId }`, which calls `ChatSession.transferGuest(deviceId, userId)` then fetches history. The deviceId persists through logout — it is a device fingerprint, not a credential, so guests retain their local identity across sessions without needing an account.
+
+#### 3. Bug fix — cross-device history not loading on login (ngrok GET interception)
+
+Root cause: `GET /auth/history` is a simple GET request with no custom headers, so browsers do not send a CORS preflight OPTIONS request first. ngrok intercepts these browser-originated GET requests and returns its HTML browser warning page instead of forwarding to Express. The response has no CORS headers, so the browser blocks it with `status 0 Unknown Error`.
+
+By contrast, `POST /auth/login` and `POST /auth/link-session` send `Content-Type: application/json`, which triggers a CORS preflight OPTIONS request that ngrok passes through cleanly — which is why login itself worked while history loading did not.
+
+Fix: `authInterceptor` (`onepiece-app/src/app/interceptors/auth.interceptor.ts`) now adds `'ngrok-skip-browser-warning': 'true'` to every outgoing API request globally. One line change. This header tells ngrok to skip the interception page for all requests, regardless of method or User-Agent.
+
+#### 4. UI — persistent collapsible intro/chips panel
+
+Replaced the old `empty-state` div (only shown when no messages) and `welcome-chips` block (only shown after the welcome message) with a single `tips-panel` component that is always visible at the top of the message list. The panel has a header row (universe emoji + label + chevron icon) and a collapsible body containing the sample question chips. The panel auto-expands on fresh start and auto-collapses when the first real user message appears. Users can tap the header at any time to toggle it. Open/close is animated with a `max-height` CSS transition for a smooth feel.

@@ -60,10 +60,10 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 
 ```
 Android APK
-    │ HTTPS + HttpOnly cookie (auth)
+    │ HTTPS + HttpOnly cookie (auth) / x-device-id header (guest)
 ngrok tunnel (fixed domain)
     │ :3000
-Express BFF          ← auth sessions (MongoDB), chat sessions (SQLite), universe routing
+Express BFF          ← auth sessions (MongoDB), chat sessions (MongoDB ChatSession), universe routing
     │  ├── Socket.IO  ← streaming chat + agent steps
     │  └── REST       ← auth, history, health
     │ :8000
@@ -72,7 +72,7 @@ FastAPI
     ├── Ollama       ← embeddings (local)
     └── ChromaDB ×6  ← one collection per universe
 
-MongoDB              ← user accounts + per-universe chat history
+MongoDB              ← user accounts + per-(userId, universe) chat sessions
 ```
 
 The agent uses two generic tools:
@@ -81,7 +81,7 @@ The agent uses two generic tools:
 
 When universe=all, results from all 6 collections are merged via RRF before ranking.
 
-Users can chat as guests (ephemeral SQLite session) or register for a persistent account. Logged-in users get cross-device chat history synced per universe via MongoDB.
+Guests use a client-generated device UUID persisted to `localStorage` — sent as the `x-device-id` header on every request. Guests can chat immediately with no account. Registering transfers guest history to the new account. Logged-in users get cross-device chat history synced per universe via MongoDB.
 
 ---
 
