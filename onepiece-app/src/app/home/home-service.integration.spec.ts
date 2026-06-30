@@ -160,4 +160,32 @@ describe('HomePage + ChatService integration', () => {
     component.ngOnInit();
     expect(() => component.ngOnDestroy()).not.toThrow();
   });
+
+  // ── tipsExpanded auto-collapse ────────────────────────────────────────────────
+
+  it('tipsExpanded is true initially', () => {
+    component.ngOnInit();
+    expect(component.tipsExpanded).toBe(true);
+  });
+
+  it('tipsExpanded collapses when a non-welcome message arrives', () => {
+    component.ngOnInit();
+    expect(component.tipsExpanded).toBe(true);
+    (chatService as any).messagesSubject.next([msg('real-msg')]);
+    expect(component.tipsExpanded).toBe(false);
+  });
+
+  it('tipsExpanded stays true when only welcome message is in the list', () => {
+    component.ngOnInit();
+    (chatService as any).messagesSubject.next([msg('welcome')]);
+    expect(component.tipsExpanded).toBe(true);
+  });
+
+  it('tipsExpanded stays collapsed after more messages arrive', () => {
+    component.ngOnInit();
+    (chatService as any).messagesSubject.next([msg('real-msg')]);
+    expect(component.tipsExpanded).toBe(false);
+    (chatService as any).messagesSubject.next([msg('real-msg'), msg('m2')]);
+    expect(component.tipsExpanded).toBe(false);
+  });
 });

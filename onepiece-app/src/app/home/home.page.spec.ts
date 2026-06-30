@@ -312,4 +312,60 @@ describe('HomePage', () => {
       expect(navigate).toHaveBeenCalledTimes(1);
     });
   });
+
+  // ── tipsExpanded / toggleTips ─────────────────────────────────────────────────
+
+  describe('tipsExpanded / toggleTips', () => {
+    it('tipsExpanded is true by default', () => {
+      expect(component.tipsExpanded).toBe(true);
+    });
+
+    it('toggleTips() flips tipsExpanded to false', () => {
+      component.toggleTips();
+      expect(component.tipsExpanded).toBe(false);
+    });
+
+    it('toggleTips() flips back to true on a second call', () => {
+      component.toggleTips();
+      component.toggleTips();
+      expect(component.tipsExpanded).toBe(true);
+    });
+
+    it('multiple alternating calls keep alternating state', () => {
+      expect(component.tipsExpanded).toBe(true);
+      component.toggleTips();
+      expect(component.tipsExpanded).toBe(false);
+      component.toggleTips();
+      expect(component.tipsExpanded).toBe(true);
+    });
+  });
+
+  // ── hasRealMessages ───────────────────────────────────────────────────────────
+
+  describe('hasRealMessages', () => {
+    it('is false when messages array is empty', () => {
+      component.messages = [];
+      expect(component.hasRealMessages).toBe(false);
+    });
+
+    it('is false when the only message is the welcome message', () => {
+      component.messages = [makeMsg({ id: 'welcome' })];
+      expect(component.hasRealMessages).toBe(false);
+    });
+
+    it('is true when a non-welcome message exists alongside the welcome', () => {
+      component.messages = [makeMsg({ id: 'welcome' }), makeMsg({ id: 'msg-1' })];
+      expect(component.hasRealMessages).toBe(true);
+    });
+
+    it('is true when only a real message exists (no welcome)', () => {
+      component.messages = [makeMsg({ id: 'msg-1' })];
+      expect(component.hasRealMessages).toBe(true);
+    });
+
+    it('is true with multiple real messages', () => {
+      component.messages = [makeMsg({ id: 'a' }), makeMsg({ id: 'b' })];
+      expect(component.hasRealMessages).toBe(true);
+    });
+  });
 });
