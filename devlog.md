@@ -232,3 +232,115 @@ Note: new signature required uninstall of old APK before installing new one.
 - Easy: 6/6 | Medium: 6/6 | Hard: 6/6 | Cross-universe: 2/2
 
 **Status:** All 6 universes live. Universe tab selection correctly scopes retrieval. Agent mode works across all universes.
+
+---
+
+## 2026-06-27
+
+### UX polish + new features
+
+**Session persistence + markdown rendering (a9432a3):**
+- `chat.service.ts` — session ID persisted to `localStorage`; restored on app relaunch (no history loss on reopen)
+- Agent streaming via Socket.IO added (replaced HTTP non-streaming agent endpoint)
+- Markdown rendered in chat bubbles (marked.js): headers, bold, bullets, code blocks
+- Retrieval fixes in `server.py`: better chunk deduplication, improved cross-universe merge
+
+**Bookmarks + search history + share (8ed3b5d, 1700c80):**
+- Bookmark any AI response — saved to `localStorage`, accessible via Bookmarks page (full-screen modal)
+- Search history: last 20 queries stored, shown as chips when input is focused
+- Share button on long-press (Capacitor Share API) — copies message or opens native share sheet
+- Dark status bar on Android (matches app theme)
+- Offline banner when network is lost (Network Information API + Angular async pipe)
+- Toast notifications moved to top of screen (less intrusive)
+
+**Rate-limit UI feedback + haptics + UX polish (8444bf5):**
+- Rate limit errors shown as inline bubble (not just toast)
+- Haptic feedback on send (Capacitor Haptics)
+- Smarter agent: improved synthesis prompt forces direct answers, reduced hedging
+- Session restore: messages loaded from SQLite on app start (no blank slate on reopen)
+- Toolbar cleaned up (8ed3b5d): reduced font size, welcome actions hidden after first message
+
+**Universe-aware cache + persist universe (7198196):**
+- Universe selection persisted to `localStorage` — app reopens on the same tab
+- Error bubbles instead of toasts for failed requests
+- Character counter in input (shows X/500)
+- Scroll-to-bottom FAB (appears when user has scrolled up)
+
+---
+
+## 2026-06-28
+
+### Testing suite
+
+**Unit tests — Karma → Jest (3ad0d2c):**
+- Migrated Angular test runner from Karma to Jest
+- 39 unit tests covering `ChatService`, `AuthService`, pipes, and components
+
+**Integration tests (9e82330):**
+- 32 integration tests across 3 suites: RAG API, Express BFF, and Angular service layer
+
+**Time-rotating API key guard (8043fc6):**
+- Express BFF: Groq API key rotated hourly using a deterministic hash of the current hour + shared secret
+- Message history cap: last 50 messages per session (prevents unbounded growth)
+
+**Appium E2E suite (8a28f65, a22403c, 88d2ed0, 51d4962, 16d49b4):**
+- WebdriverIO + Appium E2E test suite in `onepiece-e2e/`
+- 8 specs covering: app launch, universe switching, chat send/receive, agent mode, offline banner, auth flow
+- 60/60 tests passing on Pixel_9_Pro emulator
+- Fixed package ID mismatch and emulator config issues during setup
+
+---
+
+## 2026-06-29
+
+### Socket.IO streaming + agent cross-universe search (2c038c7)
+
+**Why:** Angular's `HttpClient` doesn't support SSE on Capacitor Android WebView (ReadableStream silently fails). Socket.IO uses WebSocket which works reliably.
+
+**Changes:**
+- `onepiece-api/src/socket/index.js` — `chat` and `agent` events replace all SSE endpoints; streams tokens as `token` events, sends sources as `sources` event, ends with `done`
+- `onepiece-app/src/app/services/chat.service.ts` — Socket.IO client replaces `HttpClient` streaming calls; `sendMessage()` and `sendAgentMessage()` emit socket events and accumulate token stream
+- Agent cross-universe search improved: when `universe=all`, agent now merges results from all 6 collections and annotates each chunk with its source universe
+
+**Prior fix (1e029f2):** Temporary non-streaming HttpClient path that was added as a workaround. Removed once Socket.IO was confirmed stable.
+
+---
+
+### User auth, per-universe chat history, MongoDB persistence (59bca63)
+
+**New backend packages:** express-session, connect-mongo, mongoose, bcrypt
+
+**MongoDB User model (`src/models/user.js`):**
+- Fields: username, email, passwordHash, profile (avatarUrl, favoriteUniverse), chatHistory[], createdAt, lastLoginAt
+- `chatHistory` entries include `universe` field — each message tagged with its universe
+- `appendHistory(question, answer, universe)` method — capped at 100 entries
+
+**Auth routes (`src/routes/auth.js`):**
+- `POST /auth/register` — creates user, sets HttpOnly session cookie
+- `POST /auth/login` — verifies password, sets cookie, returns profile + last 20 history entries
+- `GET /auth/me` — session cache (no DB roundtrip for status checks)
+- `PUT /auth/profile` — update username / avatar / favorite universe
+- `GET /auth/history` — last 50 entries from MongoDB
+- `POST /auth/link-session` — associates anonymous SQLite session with MongoDB user (HTTP call because Android WebView WebSocket handshakes don't reliably forward cookies)
+- `POST /auth/logout` — destroys session, clears cookie
+
+**Session middleware (`src/middleware/session.js`):**
+- `addMessage()` updated to accept `universe` parameter
+- For logged-in sessions: fires `user.appendHistory()` in the background after each Q&A pair
+- `linkUser(sessionId, userId)` — stores userId on SQLite session row
+
+**Angular (onepiece-app):**
+- `AuthService` — BehaviorSubject for current user; `checkSession()` on app start; `login/register/logout/updateProfile/loadHistory()`
+- Auth interceptor — adds `withCredentials: true` to all API requests
+- Auth guard — protects `/profile` route
+- Login / Register / Profile pages (Ionic UI)
+- `ChatService` — per-universe `Map<Universe, Message[]>` storage; `setUniverse()` switches the emitted message list; `restoreMongoHistory()` loads and groups MongoDB history by universe on login; `clearAllMessages()` on logout; `linkSession()` HTTP call on login/app-start
+- `distinctUntilChanged(map(u => u?.id))` replaces `pairwise()` — correctly fires for app-start-with-session, explicit login, and logout
+- Sample question chips: per universe AND per mode (chat vs agent); tappable to send
+- `CapacitorCookies.enabled: true` in `capacitor.config.ts` — patches Android WebView HTTP cookie jar
+
+**Bugs fixed:**
+- Empty state flash for logged-in users: `historyLoadedSubject.next(true)` now always called (even when history is empty)
+- Chips hidden behind welcome message: moved to separate `*ngIf="isWelcomeOnly"` block
+- 422 errors on non-All universe tabs: raised Pydantic `max_length` from 2000 → 10000; added `.slice(0, 9000)` truncation in `rag.js`
+- SQLite restore racing with MongoDB restore: `restoreHistory()` skipped when `authService.isLoggedIn` is true

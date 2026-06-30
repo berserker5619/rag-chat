@@ -48,6 +48,9 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 | Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 |
 | Retrieval | Hybrid: vector + BM25 → RRF → reranking |
 | Backend | FastAPI (Python) + Express BFF (Node.js) |
+| Realtime | Socket.IO (streaming chat + agent steps) |
+| Auth | express-session + connect-mongo + bcrypt |
+| Database | MongoDB (user accounts + chat history) |
 | Frontend | Ionic Angular + Capacitor |
 | Tunnel | ngrok fixed domain |
 
@@ -57,15 +60,19 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 
 ```
 Android APK
-    │ HTTPS
+    │ HTTPS + HttpOnly cookie (auth)
 ngrok tunnel (fixed domain)
     │ :3000
-Express BFF          ← session, validation, SSE streaming, universe routing
+Express BFF          ← auth sessions (MongoDB), chat sessions (SQLite), universe routing
+    │  ├── Socket.IO  ← streaming chat + agent steps
+    │  └── REST       ← auth, history, health
     │ :8000
 FastAPI
     ├── Groq API     ← LLM (remote, free)
     ├── Ollama       ← embeddings (local)
     └── ChromaDB ×6  ← one collection per universe
+
+MongoDB              ← user accounts + per-universe chat history
 ```
 
 The agent uses two generic tools:
@@ -74,14 +81,17 @@ The agent uses two generic tools:
 
 When universe=all, results from all 6 collections are merged via RRF before ranking.
 
+Users can chat as guests (ephemeral SQLite session) or register for a persistent account. Logged-in users get cross-device chat history synced per universe via MongoDB.
+
 ---
 
 ## Project Structure
 
 ```
 onepiece-rag/       FastAPI server, ReAct agent, RAG pipeline, scrapers
-onepiece-api/       Express BFF (session, queue, SSE)
+onepiece-api/       Express BFF (auth, sessions, Socket.IO, universe routing)
 onepiece-app/       Ionic Angular app + Android project
+onepiece-e2e/       Appium E2E test suite (WebdriverIO)
 start-all.ps1       Start all services + ngrok tunnel
 build-apk.ps1       Full APK build pipeline
 architecture.md     Detailed architecture docs
@@ -95,6 +105,7 @@ devlog.md           Chronological dev log
 ### Prerequisites
 - Python 3.10+
 - Node.js 18+
+- MongoDB (local or Atlas)
 - Ollama (with `nomic-embed-text` pulled)
 - Groq API key (free at [console.groq.com](https://console.groq.com))
 - Android Studio (for APK builds)
@@ -123,6 +134,11 @@ uvicorn server:app --host 0.0.0.0 --port 8000
 ```bash
 cd onepiece-api
 npm install
+
+# Create .env
+echo "MONGODB_URI=mongodb://localhost:27017/otakuai" >> .env
+echo "SESSION_SECRET=change_me_in_prod" >> .env
+
 npm start
 ```
 

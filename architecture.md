@@ -10,6 +10,9 @@
 │  Universe selector tabs:                             │
 │  🌐 All  🏴‍☠️ One Piece  🍥 Naruto  ⚔️ Bleach         │
 │  👹 AOT  👁️ Tokyo Ghoul  📓 Death Note               │
+│                                                      │
+│  Auth: HttpOnly cookie (auto-sent by WebView)        │
+│  Guest: x-session-id header (SQLite session)         │
 └─────────────────┬───────────────────────────────────┘
                   │ HTTPS
                   ▼
@@ -22,45 +25,41 @@
 ┌─────────────────────────────────────────────────────┐
 │           Express BFF  (onepiece-api)                │
 │                                                      │
-│  • Session management (per-device conversation)      │
-│  • Question validation / rate limiting               │
-│  • Forwards universe field to FastAPI                │
-│  • Captures final_answer → saves to session history  │
-└─────────────────┬───────────────────────────────────┘
-                  │ HTTP localhost:8000
-                  ▼
-┌─────────────────────────────────────────────────────┐
-│           FastAPI  (onepiece-rag)                    │
+│  REST endpoints:                                     │
+│  • POST /auth/register|login|logout                  │
+│  • GET  /auth/me|history                             │
+│  • PUT  /auth/profile                                │
+│  • POST /auth/link-session                           │
+│  • GET  /health, /stats                              │
 │                                                      │
-│  POST /chat/stream    ──► RAG pipeline               │
-│  POST /chat/agent/stream ► ReAct agent loop          │
-└──────┬──────────────────────┬───────────────────────┘
-       │                      │
-       ▼                      ▼
-  Retrieval               ReAct Agent
-  pipeline                loop (agent.py)
-       │                      │
-       ▼                      ▼
-  ┌──────────────┐      ┌─────────────┐
-  │ ChromaDB ×6  │      │  Groq API   │
-  │ (per-universe│◄──┐  │llama-3.3-70b│
-  │  collections)│   │  └─────────────┘
-  └──────────────┘   │
-  ┌──────────────┐   │  tools
-  │  BM25 ×6     │   └──────────────────────
-  │ (per-universe│   lookup(name)  search_wiki(query)
-  │  indexes)    │   2-query RRF   single BM25+vector
-  └──────────────┘   merge + rerank
-  ┌──────────────┐
-  │   Reranker   │
-  │ (cross-      │
-  │  encoder)    │
-  └──────────────┘
-       ▲
-  ┌──────────────┐
-  │    Ollama    │  (local — embeddings only)
-  │  nomic-embed │
-  └──────────────┘
+│  Socket.IO:                                          │
+│  • chat event  ──► stream chat answer                │
+│  • agent event ──► stream reasoning steps + answer   │
+│                                                      │
+│  Session stores:                                     │
+│  • express-session + connect-mongo (auth, 30d TTL)   │
+│  • SQLite SessionStore (guest chat, 30min TTL)       │
+│  • Rate limiting, question validation                │
+└──────┬──────────────────┬────────────────────────────┘
+       │ HTTP :8000       │
+       ▼                  ▼
+┌────────────┐    ┌────────────────┐
+│  FastAPI   │    │    MongoDB     │
+│            │    │                │
+│ POST /chat │    │ users          │
+│ POST /agent│    │  chatHistory[] │
+│            │    │  (per-universe)│
+└──────┬─────┘    └────────────────┘
+       │
+       ├─ Retrieval pipeline
+       │     ├── Ollama (nomic-embed-text)
+       │     ├── ChromaDB ×6 (per-universe)
+       │     ├── BM25 ×6 (per-universe)
+       │     └── CrossEncoder reranker
+       │
+       └─ ReAct Agent loop (agent.py)
+             ├── Groq API (llama-3.3-70b)
+             └── tools: lookup() + search_wiki()
 ```
 
 ---
@@ -69,18 +68,26 @@
 
 ### onepiece-app (Ionic Angular)
 - Single page chat UI with two modes: **Chat** and **Agent** (⚡)
-- **Chat mode:** simple Q&A with RAG, streams the answer token by token
+- **Chat mode:** simple Q&A with RAG, streams the answer token by token via Socket.IO
 - **Agent mode:** shows live reasoning steps — thought (purple), action (blue), observation (cyan), then final answer
-- Universe selector: 7 tabs (All + 6 anime); scopes retrieval to a single collection or all 6
-- Built as Android APK via Capacitor
-- Prod API URL fixed in `environment.prod.ts` — ngrok fixed domain never changes so no APK rebuild needed on restart
+- Universe selector: 7 tabs (All + 6 anime); scopes retrieval and chat history per universe
+- Per-universe message store: `Map<Universe, Message[]>` — switching tabs shows only that universe's messages
+- Sample question chips per universe and per mode (chat vs agent), tappable to send
+- Auth: login/register pages, profile page (edit username, avatar, favorite universe)
+- Guest: chat immediately with ephemeral SQLite session; register to persist history
+- History restore: on login, MongoDB history is loaded and grouped by universe
+- On logout: all messages cleared, new guest session started
+- Bookmarks, search history, share, offline banner, markdown rendering, haptics
+- Built as Android APK via Capacitor; prod API URL fixed in `environment.prod.ts`
 
 ### onepiece-api (Express)
 - BFF (Backend For Frontend) — the app never talks to FastAPI directly
-- Manages per-device sessions (conversation history across messages)
-- Validates questions, enforces rate limits, queues concurrent requests
-- Extracts `universe` from request body and forwards it to FastAPI on all routes
-- Parses SSE stream to capture `final_answer` and save it to session history
+- **Auth:** express-session + connect-mongo; HttpOnly cookie; 30-day session; bcrypt passwords
+- **Guest sessions:** SQLite SessionStore with `x-session-id` header; 30-min TTL
+- **Link session:** `POST /auth/link-session` associates a guest SQLite session with a MongoDB user so new messages are persisted to both stores
+- Socket.IO: handles `chat` and `agent` events; streams tokens and reasoning steps to client; saves completed Q&A to session store (→ MongoDB for logged-in users)
+- Validates questions, enforces rate limits per IP, queues concurrent requests
+- Extracts `universe` from Socket.IO payload and forwards it to FastAPI on all routes
 
 ### onepiece-rag (FastAPI)
 - Core backend: RAG retrieval + ReAct agent + LLM calls
@@ -183,18 +190,54 @@ Both tools respect the `universe` parameter — retrieval is scoped to the selec
 
 ## Conversation Memory
 
-```
-Session store (Express in-memory)
-   └── sessionId → [ {role, content}, ... ]
+Two parallel stores; the right one is used depending on auth state:
 
-Per request:
-   Express reads last 3 Q&A pairs from session
-      → sends as history[] in request to FastAPI
+```
+Guest (no account):
+   SQLite SessionStore (x-session-id header, 30-min TTL)
+      └── sessionId → [ {role, content, universe, timestamp}, ... ]
+
+Logged-in user:
+   MongoDB User.chatHistory[]  (capped at 100 entries, per-universe field)
+      └── userId → [ {role, content, universe, timestamp}, ... ]
+   SQLite still used as write-through cache for speed;
+   addMessage() fires MongoDB appendHistory() in the background.
+
+Per request (FastAPI):
+   Express reads last 3 Q&A pairs from the active store
+      → sends as history[] to FastAPI
          → FastAPI passes to run_agent() / build_prompt()
             → prepended as PREVIOUS CONVERSATION block in prompt
+   History content truncated to 9,000 chars per message before sending to Python
+   (prevents Pydantic 422 on long AI responses).
 ```
 
-History is truncated to last 3 turns; answers capped at 200 chars to keep prompts short.
+---
+
+## Auth Flow
+
+```
+Register / Login:
+  POST /auth/register|login  { withCredentials: true }
+     → BFF verifies, sets req.session.userId
+     → Set-Cookie: otakuai.sid (HttpOnly, Secure, SameSite=None, 30d)
+     → Returns user profile + last 20 history entries
+
+App start (session check):
+  GET /auth/me  → 200 (cookie auto-sent) → restore profile
+               → 401 (no/expired cookie)  → guest mode
+
+Socket.IO (after login):
+  POST /auth/link-session { x-session-id: <sqlite-id> }
+     → store.linkUser(sqliteId, userId)
+     → all new messages from that session saved to MongoDB
+
+History sync (login):
+  GET /auth/history → MongoDB chatHistory[] grouped by universe
+     → Angular restores per-universe message map
+```
+
+Note: CapacitorCookies plugin patches the Android WebView HTTP cookie jar. HTTP requests forward the cookie correctly. WebSocket handshake cookies are not reliably forwarded on Android — hence the explicit `POST /auth/link-session` HTTP call instead of relying on socket session.
 
 ---
 
@@ -209,6 +252,10 @@ History is truncated to last 3 turns; answers capped at 200 chars to keep prompt
 | 200-word chunks for Death Note | Small wiki (620 pages) benefits from finer granularity for specific fact retrieval |
 | ngrok fixed domain | URL never changes on restart — APK doesn't need rebuilding |
 | Express BFF | Keeps session logic out of FastAPI; isolates the mobile app from backend changes |
+| HttpOnly cookie auth | XSS-proof — Angular never sees the token; cookie auto-forwarded by WebView |
+| Two session stores | SQLite for fast guest sessions; MongoDB for persistent user history — clean separation |
+| Socket.IO for streaming | SSE (EventSource) is unreliable on Capacitor Android WebView; Socket.IO is stable |
+| HTTP link-session endpoint | Android WebView WebSocket handshakes don't reliably forward cookies; HTTP does |
 
 ---
 
@@ -218,6 +265,7 @@ History is truncated to last 3 turns; answers capped at 200 chars to keep prompt
 |---|---|---|
 | FastAPI | 8000 | Must be running for any request |
 | Express | 3000 | Exposed via ngrok tunnel |
+| MongoDB | 27017 | Must be running for auth + user history |
 | Ollama | 11434 | Must be running for embeddings |
 | ChromaDB | — | File-based, no server needed (6 dirs) |
 | ngrok | — | Fixed domain, exposes :3000 to internet |
