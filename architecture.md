@@ -3,61 +3,62 @@
 ## System Overview
 
 ```
-┌─────────────────────────────────────────────────────┐
-│                  Android APK                         │
-│         (Ionic Angular + Capacitor)                  │
-│                                                      │
-│  Universe tabs: All · One Piece · Naruto · Bleach    │
-│                 AOT · Tokyo Ghoul · Death Note        │
-│                                                      │
-│  Auth: HttpOnly cookie (auto-sent by WebView)        │
-│  Guest: x-device-id header (client UUID)             │
-└─────────────────┬───────────────────────────────────┘
-                  │ HTTPS
-                  ▼
-┌─────────────────────────────────────────────────────┐
-│            ngrok tunnel (fixed domain)               │
-│     precisely-nearby-foal.ngrok-free.app             │
-└─────────────────┬───────────────────────────────────┘
-                  │ HTTP localhost:3000
-                  ▼
-┌─────────────────────────────────────────────────────┐
-│           Express BFF  (onepiece-api)                │
-│                                                      │
-│  REST endpoints:                                     │
-│  • POST /auth/register|login|logout                  │
-│  • GET  /auth/me|history                             │
-│  • PUT  /auth/profile                                │
-│  • POST /auth/link-session                           │
-│  • GET  /health, /stats                              │
-│                                                      │
-│  Socket.IO:                                          │
-│  • chat event  ──► stream chat answer                │
-│  • agent event ──► stream reasoning steps + answer   │
-│                                                      │
-│  Session store:                                      │
-│  • express-session + connect-mongo (auth, 30d TTL)   │
-│  • Rate limiting, question validation                │
-└──────┬──────────────────┬────────────────────────────┘
-       │ HTTP :8000       │
-       ▼                  ▼
-┌────────────┐    ┌────────────────┐
-│  FastAPI   │    │    MongoDB     │
-│            │    │                │
-│ POST /chat │    │ users          │
-│ POST /agent│    │ chatsessions   │
-│            │    │  (userId+univ) │
-└──────┬─────┘    └────────────────┘
-       │
-       ├─ Retrieval pipeline
-       │     ├── Ollama (nomic-embed-text)
-       │     ├── ChromaDB ×6 (per-universe)
-       │     ├── BM25 ×6 (per-universe)
-       │     └── CrossEncoder reranker
-       │
-       └─ ReAct Agent loop (agent.py)
-             ├── Groq API (llama-3.3-70b)
-             └── tools: lookup() + search_wiki()
++-------------------------------------------------------+
+|                    Android APK                        |
+|           (Ionic Angular + Capacitor)                 |
+|                                                       |
+|  Universe tabs: All  One Piece  Naruto  Bleach        |
+|                 AOT  Tokyo Ghoul  Death Note          |
+|                                                       |
+|  Auth : HttpOnly cookie (auto-sent by WebView)        |
+|  Guest: x-device-id header (client-generated UUID)   |
++------------------------+------------------------------+
+                         | HTTPS
+                         v
++-------------------------------------------------------+
+|              ngrok tunnel (fixed domain)              |
+|        precisely-nearby-foal.ngrok-free.app           |
++------------------------+------------------------------+
+                         | HTTP localhost:3000
+                         v
++-------------------------------------------------------+
+|              Express BFF  (onepiece-api)              |
+|                                                       |
+|  REST endpoints:                                      |
+|    POST /auth/register | login | logout               |
+|    GET  /auth/me | history                            |
+|    PUT  /auth/profile                                 |
+|    POST /auth/link-session                            |
+|    GET  /health | /health/stats                       |
+|                                                       |
+|  Socket.IO:                                           |
+|    chat event  --> stream tokens + sources            |
+|    agent event --> stream reasoning steps + answer    |
+|                                                       |
+|  Middleware:                                          |
+|    express-session + connect-mongo (auth, 30d TTL)    |
+|    x-device-id middleware (guest identity)            |
+|    HMAC API key guard  |  rate limiting               |
++----------+-----------------------------+--------------+
+           | HTTP :8000                  |
+           v                             v
++------------------+          +---------------------+
+|     FastAPI      |          |      MongoDB        |
+|                  |          |                     |
+|  POST /chat      |          |  users              |
+|  POST /agent     |          |  chatsessions       |
+|                  |          |    (userId+universe)|
++--------+---------+          +---------------------+
+         |
+         +-- Retrieval pipeline
+         |     +-- Ollama (nomic-embed-text)
+         |     +-- ChromaDB x6 (per-universe)
+         |     +-- BM25 x6 (per-universe)
+         |     +-- CrossEncoder reranker
+         |
+         +-- ReAct Agent loop (agent.py)
+               +-- Groq API (llama-3.3-70b)
+               +-- tools: lookup() + search_wiki()
 ```
 
 ---
