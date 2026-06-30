@@ -140,14 +140,13 @@ describe('Clear Chat', () => {
   });
 
   it('welcome message reappears after clearing the chat', async () => {
-    // clearChat() calls showWelcome() after 100ms — so an assistant bubble
-    // or the empty-state div should reappear shortly.
+    // clearMessages() → showWelcome() fires → assistant bubble reappears.
+    // The tips panel (.tips-panel) is always rendered; the welcome assistant
+    // message is the definitive signal that the app reset correctly.
     await driver.waitUntil(async () => {
       const welcome    = await $('.assistant-message');
-      const empty      = await $('.empty-state');
       const hasWelcome = await welcome.isDisplayed().catch(() => false);
-      const hasEmpty   = await empty.isDisplayed().catch(() => false);
-      return hasWelcome || hasEmpty;
-    }, { timeout: 5_000, timeoutMsg: 'Neither welcome message nor empty state appeared after clear' });
+      return hasWelcome;
+    }, { timeout: 5_000, timeoutMsg: 'Welcome message did not reappear after clear' });
   });
 });

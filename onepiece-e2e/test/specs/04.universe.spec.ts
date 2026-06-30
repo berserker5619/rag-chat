@@ -7,8 +7,8 @@
 // Tapping a chip calls setUniverse(key) → ChatService.setUniverse() → updates
 // the universe$ BehaviorSubject. The active class moves to the selected chip.
 //
-// NOTE: suggestion chips (.chip) and .empty-sub live inside *ngIf="messages.length===0"
-// which is never true once showWelcome() fires. Those are not tested here.
+// NOTE: suggestion chips (.chip) live inside .tips-panel, which is always rendered.
+// They are tested separately — not relevant to universe selection.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';

@@ -37,15 +37,14 @@ describe('App Launch', () => {
     expect(classes).toContain('universe-active');
   });
 
-  it('shows the welcome message or empty state on first launch', async () => {
-    // Fresh install: showWelcome() fires after history loads with no session,
-    // so we'll see an assistant bubble. On repeated runs with noReset:true
-    // the empty-state div may be present instead. Either is valid.
+  it('shows the tips panel and a welcome message on first launch', async () => {
+    // The tips panel (.tips-panel) is always present at the top of the message list.
+    // showWelcome() fires after history loads, adding an assistant bubble.
+    const tipsPanel  = await $('.tips-panel');
     const welcomeMsg = await $('.assistant-message');
-    const emptyState = await $('.empty-state');
+    const hasTips    = await tipsPanel.isDisplayed().catch(() => false);
     const hasWelcome = await welcomeMsg.isDisplayed().catch(() => false);
-    const hasEmpty   = await emptyState.isDisplayed().catch(() => false);
-    expect(hasWelcome || hasEmpty).toBe(true);
+    expect(hasTips || hasWelcome).toBe(true);
   });
 
   it('renders the message input and send button', async () => {

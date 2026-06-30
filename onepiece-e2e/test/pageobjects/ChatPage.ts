@@ -11,9 +11,8 @@ export class ChatPage {
   // CSS selectors work in the WebView context, just like in a browser.
 
   get title()           { return $('span.title-text'); }
-  get emptyState()      { return $('.empty-state'); }
-  get emptyIcon()       { return $('.empty-icon'); }
-  get emptySub()        { return $('.empty-sub'); }
+  get tipsPanel()       { return $('.tips-panel'); }
+  get tipsHeader()      { return $('.tips-header'); }
   get messageList()     { return $('.message-list'); }
   get chatInput()       { return $('ion-textarea textarea'); }
   get sendButton()      { return $('.send-button'); }
