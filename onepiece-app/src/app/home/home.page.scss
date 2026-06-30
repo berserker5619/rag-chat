@@ -459,14 +459,16 @@
 }
 
 .send-button {
-  --background   : linear-gradient(135deg, var(--c-purple), var(--c-pink));
-  --padding-start: 0;
-  --padding-end  : 0;
-  width          : 40px;
-  height         : 40px;
-  flex-shrink    : 0;
-  margin         : 0;
-  box-shadow     : 0 0 14px rgba(var(--c-pink-rgb), 0.4);
+  --background        : linear-gradient(135deg, var(--c-purple), var(--c-pink));
+  --border-width      : 0;
+  --inner-border-width: 0;
+  --padding-start     : 0;
+  --padding-end       : 0;
+  width               : 40px;
+  height              : 40px;
+  flex-shrink         : 0;
+  margin              : 0;
+  box-shadow          : 0 0 14px rgba(var(--c-pink-rgb), 0.4);
 
   &.agent-send {
     --background: linear-gradient(135deg, var(--c-blue), var(--c-purple));
