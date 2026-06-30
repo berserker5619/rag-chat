@@ -162,7 +162,6 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   toggleTips() {
     this.tipsExpanded = !this.tipsExpanded;
-    Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
   }
 
   private subs         : Subscription[] = [];
@@ -258,7 +257,6 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
 
   async setUniverse(universe: Universe) {
     this.chatService.setUniverse(universe);
-    Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
     const opt = this.universeOptions.find(u => u.key === universe);
     this.showToast(`Searching: ${opt?.label || universe}`, 'medium');
   }
