@@ -80,21 +80,22 @@ describe('ChatService — HTTP integration', () => {
     });
   });
 
-  // ── session-id header ─────────────────────────────────────────────────────────
+  // ── device-id header ─────────────────────────────────────────────────────────
 
-  describe('x-session-id header', () => {
-    it('is absent when no session exists', () => {
+  describe('x-device-id header', () => {
+    it('is always sent with the device UUID', () => {
       service.health().subscribe();
       const req = httpMock.expectOne(`${environment.apiUrl}/health`);
-      expect(req.request.headers.has('x-session-id')).toBe(false);
+      expect(req.request.headers.has('x-device-id')).toBe(true);
+      expect(req.request.headers.get('x-device-id')!.length).toBeGreaterThan(0);
       req.flush({});
     });
 
-    it('is sent when a session id has been saved', () => {
-      (service as any).sessionId = 'sess-abc-123';
+    it('reflects a directly set deviceId', () => {
+      (service as any).deviceId = 'device-abc-123';
       service.health().subscribe();
       const req = httpMock.expectOne(`${environment.apiUrl}/health`);
-      expect(req.request.headers.get('x-session-id')).toBe('sess-abc-123');
+      expect(req.request.headers.get('x-device-id')).toBe('device-abc-123');
       req.flush({});
     });
   });

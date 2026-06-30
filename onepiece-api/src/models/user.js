@@ -1,8 +1,7 @@
 const mongoose = require('mongoose');
 const bcrypt   = require('bcrypt');
 
-const SALT_ROUNDS   = 12;
-const MAX_HISTORY   = 100;
+const SALT_ROUNDS = 12;
 
 const UserSchema = new mongoose.Schema({
   username: {
@@ -28,12 +27,6 @@ const UserSchema = new mongoose.Schema({
     avatarUrl       : { type: String, default: '' },
     favoriteUniverse: { type: String, default: 'all' },
   },
-  chatHistory: [{
-    role     : { type: String, enum: ['user', 'assistant'] },
-    content  : String,
-    timestamp: { type: Date, default: Date.now },
-    universe : { type: String, default: 'all' },
-  }],
   createdAt  : { type: Date, default: Date.now },
   lastLoginAt: Date,
 });
@@ -46,18 +39,6 @@ UserSchema.pre('save', async function () {
 
 UserSchema.methods.comparePassword = function (plain) {
   return bcrypt.compare(plain, this.passwordHash);
-};
-
-// Keep chatHistory capped at MAX_HISTORY entries
-UserSchema.methods.appendHistory = async function (question, answer, universe = 'all') {
-  this.chatHistory.push(
-    { role: 'user',      content: question, universe },
-    { role: 'assistant', content: answer,   universe }
-  );
-  if (this.chatHistory.length > MAX_HISTORY) {
-    this.chatHistory = this.chatHistory.slice(-MAX_HISTORY);
-  }
-  await this.save();
 };
 
 module.exports = mongoose.model('User', UserSchema);

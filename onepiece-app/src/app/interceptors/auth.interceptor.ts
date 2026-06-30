@@ -10,7 +10,10 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     // Only add withCredentials for requests to our API
     if (!req.url.startsWith(environment.apiUrl)) return next(req);
 
-    const authReq = req.clone({ withCredentials: true });
+    const authReq = req.clone({
+        withCredentials: true,
+        setHeaders: { 'ngrok-skip-browser-warning': 'true' },
+    });
 
     return next(authReq).pipe(
         catchError(err => {

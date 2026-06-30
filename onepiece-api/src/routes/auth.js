@@ -1,8 +1,8 @@
-const express     = require('express');
-const router      = express.Router();
-const User        = require('../models/user');
-const requireAuth = require('../middleware/requireAuth');
-const { store }   = require('../middleware/session');
+const express      = require('express');
+const router       = express.Router();
+const User         = require('../models/user');
+const ChatSession  = require('../models/chatSession');
+const requireAuth  = require('../middleware/requireAuth');
 
 // ── Input helpers ────────────────────────────────────────────────────────────
 
@@ -23,12 +23,12 @@ function validateRegister(req, res, next) {
 
 function safeUser(user) {
   return {
-    id             : user._id,
-    username       : user.username,
-    email          : user.email,
-    avatarUrl      : user.profile.avatarUrl,
+    id              : user._id,
+    username        : user.username,
+    email           : user.email,
+    avatarUrl       : user.profile.avatarUrl,
     favoriteUniverse: user.profile.favoriteUniverse,
-    createdAt      : user.createdAt,
+    createdAt       : user.createdAt,
   };
 }
 
@@ -46,10 +46,10 @@ router.post('/register', validateRegister, async (req, res) => {
     const user = new User({ username: username.trim(), email, passwordHash: password });
     await user.save();
 
-    req.session.userId         = user._id.toString();
-    req.session.username       = user.username;
-    req.session.email          = user.email;
-    req.session.avatarUrl      = user.profile.avatarUrl;
+    req.session.userId          = user._id.toString();
+    req.session.username        = user.username;
+    req.session.email           = user.email;
+    req.session.avatarUrl       = user.profile.avatarUrl;
     req.session.favoriteUniverse = user.profile.favoriteUniverse;
 
     return res.status(201).json({ user: safeUser(user) });
@@ -82,8 +82,17 @@ router.post('/login', async (req, res) => {
     req.session.avatarUrl       = user.profile.avatarUrl;
     req.session.favoriteUniverse = user.profile.favoriteUniverse;
 
-    // Return last 20 chat history entries for immediate restore
-    const history = user.chatHistory.slice(-20);
+    // Return last 20 messages across all universes for immediate restore
+    const sessions = await ChatSession.find({ userId: user._id.toString() });
+    const history  = sessions
+      .flatMap(s => s.messages.map(m => ({
+        role     : m.role,
+        content  : m.content,
+        universe : s.universe,
+        timestamp: m.timestamp,
+      })))
+      .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
+      .slice(-20);
 
     return res.json({ user: safeUser(user), history });
   } catch (err) {
@@ -117,15 +126,14 @@ router.put('/profile', requireAuth, async (req, res) => {
         return res.status(400).json({ error: 'Username must be 3–30 characters' });
       update.username = username.trim();
     }
-    if (avatarUrl !== undefined)       update['profile.avatarUrl']        = avatarUrl;
+    if (avatarUrl !== undefined)        update['profile.avatarUrl']        = avatarUrl;
     if (favoriteUniverse !== undefined) update['profile.favoriteUniverse'] = favoriteUniverse;
 
     const user = await User.findByIdAndUpdate(req.session.userId, { $set: update }, { new: true });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    // Keep session cache in sync
-    if (update.username)                   req.session.username        = user.username;
-    if (update['profile.avatarUrl'] !== undefined) req.session.avatarUrl = user.profile.avatarUrl;
+    if (update.username)                              req.session.username         = user.username;
+    if (update['profile.avatarUrl'] !== undefined)   req.session.avatarUrl        = user.profile.avatarUrl;
     if (update['profile.favoriteUniverse'] !== undefined) req.session.favoriteUniverse = user.profile.favoriteUniverse;
 
     return res.json({ user: safeUser(user) });
@@ -140,9 +148,19 @@ router.put('/profile', requireAuth, async (req, res) => {
 
 router.get('/history', requireAuth, async (req, res) => {
   try {
-    const user = await User.findById(req.session.userId).select('chatHistory');
-    if (!user) return res.status(404).json({ error: 'User not found' });
-    return res.json({ history: user.chatHistory.slice(-50) });
+    const userId   = req.session.userId;
+    const sessions = await ChatSession.find({ userId });
+    const history  = sessions
+      .flatMap(s => s.messages.map(m => ({
+        role     : m.role,
+        content  : m.content,
+        universe : s.universe,
+        timestamp: m.timestamp,
+      })))
+      .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
+      .slice(-50);
+
+    return res.json({ history });
   } catch (err) {
     console.error('[Auth] History error:', err.message);
     return res.status(500).json({ error: 'Failed to load history' });
@@ -150,14 +168,14 @@ router.get('/history', requireAuth, async (req, res) => {
 });
 
 // ── POST /auth/link-session ───────────────────────────────────────────────────
-// Associates the anonymous SQLite chat session (x-session-id header) with the
-// logged-in MongoDB user so messages are persisted to MongoDB going forward.
+// Transfers all ChatSession documents from the guest deviceId to the real userId.
 
-router.post('/link-session', requireAuth, (req, res) => {
-  const chatSessionId = req.headers['x-session-id'];
-  if (chatSessionId) {
-    store.linkUser(chatSessionId, req.session.userId);
-    console.log(`[Auth] Linked session ${chatSessionId} → user ${req.session.userId}`);
+router.post('/link-session', requireAuth, async (req, res) => {
+  const { deviceId } = req.body;
+  if (deviceId && deviceId !== req.session.userId) {
+    await ChatSession.transferGuest(deviceId, req.session.userId).catch(e =>
+      console.error('[Auth] link-session transfer error:', e.message)
+    );
   }
   res.json({ ok: true });
 });

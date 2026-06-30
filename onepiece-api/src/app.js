@@ -5,9 +5,9 @@ const compression  = require('compression');
 const rateLimit    = require('express-rate-limit');
 const { v4: uuidv4 } = require('uuid');
 
-const logger                = require('./middleware/logger');
-const { sessionMiddleware } = require('./middleware/session');
-const authSession           = require('./middleware/authSession');
+const logger                      = require('./middleware/logger');
+const { deviceSessionMiddleware } = require('./middleware/session');
+const authSession                 = require('./middleware/authSession');
 const healthRoutes          = require('./routes/health');
 const chatRoutes            = require('./routes/chat');
 const authRoutes            = require('./routes/auth');
@@ -53,13 +53,13 @@ app.use(cors({
   allowedHeaders: [
     'Content-Type',
     'Authorization',
-    'x-session-id',
+    'x-device-id',
     'x-request-id',
     'x-api-key',
     'ngrok-skip-browser-warning',
     'Access-Control-Allow-Origin'
   ],
-  exposedHeaders: ['x-session-id', 'x-request-id', 'set-cookie'],
+  exposedHeaders: ['x-device-id', 'x-request-id', 'set-cookie'],
   credentials  : true,
   preflightContinue: false,
   optionsSuccessStatus: 204
@@ -126,8 +126,8 @@ app.use('/chat', (req, res, next) => {
 // ── Auth session (MongoDB, HttpOnly cookie) ──────────────────────────────────
 app.use(authSession);
 
-// ── Chat session (SQLite, x-session-id header) ───────────────────────────────
-app.use(sessionMiddleware);
+// ── Device session (reads x-device-id header from client) ────────────────────
+app.use(deviceSessionMiddleware);
 
 // ── Stricter rate limit for auth endpoints ───────────────────────────────────
 app.use('/auth/register', rateLimit({ windowMs: 60000, max: 5,  message: { error: 'Too many attempts' } }));

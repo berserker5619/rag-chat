@@ -261,22 +261,20 @@ describe('ChatService', () => {
     });
   });
 
-  // ── getSessionId() ────────────────────────────────────────────────────────────
+  // ── getDeviceId() ────────────────────────────────────────────────────────────
 
-  describe('getSessionId()', () => {
-    it('returns empty string when no session has been saved', () => {
-      expect(service.getSessionId()).toBe('');
+  describe('getDeviceId()', () => {
+    it('returns a non-empty UUID-like string', () => {
+      expect(service.getDeviceId().length).toBeGreaterThan(0);
     });
 
-    it('returns the session id after it has been saved internally', () => {
-      (service as any).saveSession('sess-xyz-999');
-      expect(service.getSessionId()).toBe('sess-xyz-999');
+    it('returns the same value on repeated calls', () => {
+      expect(service.getDeviceId()).toBe(service.getDeviceId());
     });
 
-    it('reflects the most recently saved session id', () => {
-      (service as any).saveSession('first');
-      (service as any).saveSession('second');
-      expect(service.getSessionId()).toBe('second');
+    it('reflects a directly set deviceId', () => {
+      (service as any).deviceId = 'test-device-id';
+      expect(service.getDeviceId()).toBe('test-device-id');
     });
   });
 });

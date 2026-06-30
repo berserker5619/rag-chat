@@ -44,6 +44,12 @@ onepiece-app/android/.gradle/
 onepiece-app/android/capacitor-cordova-android-plugins/build/
 onepiece-app/android/app/release/
 
+# APK builds
+*.apk
+
+# SQLite databases
+*.db
+
 # Misc
 *.log
 .DS_Store

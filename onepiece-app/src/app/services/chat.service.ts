@@ -67,8 +67,8 @@ const WELCOME_CONTENT = '👋 Welcome to OtakuAI!\n\nI know One Piece, Naruto, B
 
 @Injectable({ providedIn: 'root' })
 export class ChatService {
-    private apiUrl    = environment.apiUrl;
-    private sessionId = '';
+    private apiUrl   = environment.apiUrl;
+    private deviceId = '';
 
     // ── Per-universe message storage ───────────────────────────────────────────
     private universeMessages = new Map<Universe, Message[]>();
@@ -106,9 +106,17 @@ export class ChatService {
     private socket!: Socket;
 
     constructor(private http: HttpClient, private authService: AuthService) {
-        this.refreshApiKey().then(() => this.initSocket());
-        this.loadSession();
+        // deviceId must be set before initSocket so it's available in socket auth
+        this.loadDeviceId();
         this.loadPersisted();
+
+        this.refreshApiKey().then(() => {
+            this.initSocket();
+            // Guests restore history from MongoDB ChatSession via /chat/session
+            if (!this.authService.isLoggedIn) {
+                this.restoreHistory().finally(() => this.historyLoadedSubject.next(true));
+            }
+        });
 
         // React to auth state changes (login, logout, or app start with existing session)
         this.authService.user$.pipe(
@@ -116,16 +124,15 @@ export class ChatService {
             distinctUntilChanged()
         ).subscribe(userId => {
             if (userId) {
-                // Logged in (or app started with saved session):
-                // Link the SQLite chat session to the MongoDB user via HTTP (reliable on Android),
-                // then pull down the full history.
-                this.linkSession();
-                this.restoreMongoHistory();
+                // Reconnect socket so the auth session cookie is included in the new
+                // WebSocket handshake — without this, socket.request.session?.userId
+                // on the server stays undefined (socket was connected before login).
+                this.reconnectSocket();
+                // Transfer guest sessions first, then restore — order matters.
+                this.linkThenRestore();
             } else if (this.historyLoadedSubject.value) {
-                // Transitioned from logged-in to logged-out — clear chat and start fresh
+                // Logged out — clear in-memory chat; keep deviceId (it's a device fingerprint)
                 this.clearAllMessages();
-                this.sessionId = '';
-                localStorage.removeItem('sessionId');
                 this.reconnectSocket();
                 this.historyLoadedSubject.next(false);
                 setTimeout(() => this.historyLoadedSubject.next(true), 50);
@@ -136,8 +143,8 @@ export class ChatService {
     private initSocket(): void {
         this.socket = io(this.apiUrl, {
             auth: (cb: Function) => cb({
-                apiKey   : this.currentApiKey,
-                sessionId: this.sessionId,
+                apiKey  : this.currentApiKey,
+                deviceId: this.deviceId,
             }),
             extraHeaders        : { 'ngrok-skip-browser-warning': 'true' },
             transports          : ['websocket'],
@@ -149,10 +156,6 @@ export class ChatService {
 
         this.socket.on('connect', () => {
             console.log('[Socket] Connected:', this.socket.id);
-        });
-
-        this.socket.on('session', ({ sessionId }: { sessionId: string }) => {
-            if (sessionId && sessionId !== this.sessionId) this.saveSession(sessionId);
         });
 
         this.socket.on('connect_error', (err: Error) => {
@@ -173,16 +176,18 @@ export class ChatService {
         this.socket.connect();
     }
 
-    private linkSession(): void {
-        if (!this.sessionId) return;
-        // HTTP is reliable on Capacitor Android (CapacitorCookies patches it).
-        // This links the SQLite chat session to the logged-in MongoDB user so
-        // every subsequent message is persisted to MongoDB.
+    // Transfer guest sessions to the real userId, then restore history.
+    // Must be sequential: history query must run after the transfer completes,
+    // otherwise sessions still under deviceId won't appear in the result.
+    private linkThenRestore(): void {
         this.http.post(
             `${this.apiUrl}/auth/link-session`,
-            {},
+            { deviceId: this.deviceId },
             { headers: this.getHeaders(), withCredentials: true }
-        ).subscribe({ error: () => {} });
+        ).subscribe({
+            next : () => this.restoreMongoHistory(),
+            error: () => this.restoreMongoHistory(),
+        });
     }
 
     private async refreshApiKey(): Promise<void> {
@@ -204,19 +209,20 @@ export class ChatService {
         this.keyTimer = setTimeout(() => this.refreshApiKey(), msUntilNextHour);
     }
 
-    // ── Session management ────────────────────────────────────────────────────
+    // ── Device ID management ──────────────────────────────────────────────────
+    // Persistent UUID stored in localStorage. Identifies this device across sessions.
+    // Survives logout — it's a device fingerprint, not a user credential.
 
-    private async loadSession() {
-        this.sessionId = localStorage.getItem('sessionId') || '';
+    private loadDeviceId(): void {
+        let id = localStorage.getItem('deviceId');
+        if (!id) {
+            id = crypto.randomUUID();
+            localStorage.setItem('deviceId', id);
+        }
+        this.deviceId = id;
+
         const saved = localStorage.getItem('selectedUniverse') as Universe;
         if (saved) this.universeSubject.next(saved);
-        // For logged-in users MongoDB is the source of truth — skip SQLite restore
-        if (this.sessionId && !this.authService.isLoggedIn) {
-            await this.restoreHistory();
-        }
-        if (!this.authService.isLoggedIn) {
-            this.historyLoadedSubject.next(true);
-        }
     }
 
     private loadPersisted() {
@@ -229,6 +235,71 @@ export class ChatService {
             this.recentSubject.next(r);
         } catch { }
     }
+
+    // ── History restore ───────────────────────────────────────────────────────
+
+    // For guests: fetch from /chat/session (MongoDB ChatSession keyed by deviceId)
+    private async restoreHistory(): Promise<void> {
+        try {
+            const res = await fetch(`${this.apiUrl}/chat/session`, {
+                headers: {
+                    'ngrok-skip-browser-warning': 'true',
+                    'x-api-key'                 : this.currentApiKey,
+                    'x-device-id'               : this.deviceId,
+                }
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.history?.length > 0) {
+                this.groupAndRestoreHistory(data.history);
+            }
+        } catch {
+            // Server unreachable — start fresh
+        }
+    }
+
+    // For logged-in users: fetch from /auth/history
+    private restoreMongoHistory(): void {
+        this.authService.loadHistory().subscribe({
+            next : res => {
+                if (res.history?.length) this.groupAndRestoreHistory(res.history);
+                this.historyLoadedSubject.next(true);
+            },
+            error: () => { this.historyLoadedSubject.next(true); }
+        });
+    }
+
+    // Shared grouping logic for both guest and auth history responses
+    private groupAndRestoreHistory(history: any[]): void {
+        const grouped = new Map<Universe, Message[]>();
+        for (const m of history) {
+            const universe = (m.universe || 'all') as Universe;
+            if (!grouped.has(universe)) grouped.set(universe, []);
+            grouped.get(universe)!.push({
+                id       : this.generateId(),
+                role     : m.role as 'user' | 'assistant',
+                content  : m.content,
+                sources  : [],
+                timestamp: new Date(m.timestamp),
+                universe,
+            });
+        }
+        this.universeMessages = grouped;
+        const current = this.universeMessages.get(this.universeSubject.value) || [];
+        this.messagesSubject.next(current);
+    }
+
+    private getHeaders(): HttpHeaders {
+        return new HttpHeaders({
+            'Content-Type'               : 'application/json',
+            'ngrok-skip-browser-warning' : 'true',
+            'Access-Control-Allow-Origin': '*',
+            'x-api-key'                  : this.currentApiKey,
+            'x-device-id'               : this.deviceId,
+        });
+    }
+
+    // ── Bookmarks / Recent ────────────────────────────────────────────────────
 
     toggleBookmark(msg: Message) {
         const current = this.bookmarksSubject.value;
@@ -260,80 +331,6 @@ export class ChatService {
         const updated = [question, ...this.recentSubject.value.filter(q => q !== question)].slice(0, 10);
         this.recentSubject.next(updated);
         localStorage.setItem('recentQuestions', JSON.stringify(updated));
-    }
-
-    private async restoreHistory(): Promise<void> {
-        try {
-            const res = await fetch(`${this.apiUrl}/chat/session`, {
-                headers: {
-                    'ngrok-skip-browser-warning': 'true',
-                    'x-api-key'                 : this.currentApiKey,
-                    'x-session-id'              : this.sessionId,
-                }
-            });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (data.messages?.length > 0) {
-                // SQLite messages have no universe — put them all in 'all'
-                const msgs: Message[] = data.messages.map((m: any) => ({
-                    ...m, timestamp: new Date(m.timestamp), universe: 'all' as Universe
-                }));
-                this.universeMessages.set('all', msgs);
-                if (this.universeSubject.value === 'all') {
-                    this.messagesSubject.next(msgs);
-                }
-            } else {
-                localStorage.removeItem('sessionId');
-                this.sessionId = '';
-            }
-        } catch {
-            // Server unreachable — fresh start
-        }
-    }
-
-    private restoreMongoHistory(): void {
-        this.authService.loadHistory().subscribe({
-            next: res => {
-                if (res.history?.length) {
-                    // Group messages by universe
-                    const grouped = new Map<Universe, Message[]>();
-                    for (const m of res.history) {
-                        const universe = (m.universe || 'all') as Universe;
-                        if (!grouped.has(universe)) grouped.set(universe, []);
-                        grouped.get(universe)!.push({
-                            id       : this.generateId(),
-                            role     : m.role as 'user' | 'assistant',
-                            content  : m.content,
-                            sources  : [],
-                            timestamp: new Date(m.timestamp),
-                            universe,
-                        });
-                    }
-                    this.universeMessages = grouped;
-                    // Emit current universe's messages
-                    const current = this.universeMessages.get(this.universeSubject.value) || [];
-                    this.messagesSubject.next(current);
-                }
-                this.historyLoadedSubject.next(true);
-            },
-            error: () => { this.historyLoadedSubject.next(true); }
-        });
-    }
-
-    private saveSession(sessionId: string) {
-        this.sessionId = sessionId;
-        localStorage.setItem('sessionId', sessionId);
-    }
-
-    private getHeaders(): HttpHeaders {
-        const headers: any = {
-            'Content-Type'               : 'application/json',
-            'ngrok-skip-browser-warning' : 'true',
-            'Access-Control-Allow-Origin': '*',
-            'x-api-key'                  : this.currentApiKey,
-        };
-        if (this.sessionId) headers['x-session-id'] = this.sessionId;
-        return new HttpHeaders(headers);
     }
 
     // ── Universe ──────────────────────────────────────────────────────────────
@@ -374,7 +371,6 @@ export class ChatService {
     }
 
     private updateLastMessage(update: Partial<Message>) {
-        // Always update in the universe that was active when streaming started
         const universe = this.activeStreamingUniverse;
         const current  = this.universeMessages.get(universe) || [];
         const updated  = [...current];
@@ -382,7 +378,6 @@ export class ChatService {
         if (lastIdx >= 0) updated[lastIdx] = { ...updated[lastIdx], ...update };
         const trimmed = updated.length > this.MAX_MESSAGES ? updated.slice(-this.MAX_MESSAGES) : updated;
         this.universeMessages.set(universe, trimmed);
-        // Only emit if this is still the active universe
         if (universe === this.universeSubject.value) {
             this.messagesSubject.next(trimmed);
         }
@@ -403,7 +398,6 @@ export class ChatService {
     // ── Clear messages ────────────────────────────────────────────────────────
 
     clearMessages() {
-        // Clear only current universe
         this.universeMessages.delete(this.universeSubject.value);
         this.messagesSubject.next([]);
         this.errorSubject.next('');
@@ -487,32 +481,25 @@ export class ChatService {
         return new Promise((resolve, reject) => {
             const timeoutId = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 120_000);
 
-            const onToken = ({ token }: { token: string }) => {
+            const onToken   = ({ token }: { token: string }) => {
                 const last = this.universeMessages.get(this.activeStreamingUniverse);
                 if (last) this.updateLastMessage({ content: ((last[last.length - 1]?.content) || '') + token });
             };
             const onSources = ({ sources }: { sources: string[] }) => {
                 this.updateLastMessage({ sources });
             };
-            const onDone = () => {
-                clearTimeout(timeoutId); cleanup();
-                this.updateLastMessage({ streaming: false });
-                resolve();
-            };
-            const onError = ({ message }: { message: string }) => {
-                clearTimeout(timeoutId); cleanup();
-                reject(new Error(message));
-            };
+            const onDone  = () => { clearTimeout(timeoutId); cleanup(); this.updateLastMessage({ streaming: false }); resolve(); };
+            const onError = ({ message }: { message: string }) => { clearTimeout(timeoutId); cleanup(); reject(new Error(message)); };
             const cleanup = () => {
-                this.socket.off('token', onToken);
-                this.socket.off('sources', onSources);
-                this.socket.off('done', onDone);
+                this.socket.off('token',        onToken);
+                this.socket.off('sources',      onSources);
+                this.socket.off('done',         onDone);
                 this.socket.off('stream_error', onError);
             };
 
-            this.socket.on('token', onToken);
-            this.socket.on('sources', onSources);
-            this.socket.on('done', onDone);
+            this.socket.on('token',        onToken);
+            this.socket.on('sources',      onSources);
+            this.socket.on('done',         onDone);
             this.socket.on('stream_error', onError);
             this.socket.emit('chat', { question, universe });
         });
@@ -536,25 +523,18 @@ export class ChatService {
             const onSources = ({ sources }: { sources: string[] }) => {
                 this.updateLastMessage({ sources });
             };
-            const onDone = () => {
-                clearTimeout(timeoutId); cleanup();
-                this.updateLastMessage({ streaming: false });
-                resolve();
-            };
-            const onError = ({ message }: { message: string }) => {
-                clearTimeout(timeoutId); cleanup();
-                reject(new Error(message));
-            };
+            const onDone  = () => { clearTimeout(timeoutId); cleanup(); this.updateLastMessage({ streaming: false }); resolve(); };
+            const onError = ({ message }: { message: string }) => { clearTimeout(timeoutId); cleanup(); reject(new Error(message)); };
             const cleanup = () => {
-                this.socket.off('step', onStep);
-                this.socket.off('sources', onSources);
-                this.socket.off('done', onDone);
+                this.socket.off('step',         onStep);
+                this.socket.off('sources',      onSources);
+                this.socket.off('done',         onDone);
                 this.socket.off('stream_error', onError);
             };
 
-            this.socket.on('step', onStep);
-            this.socket.on('sources', onSources);
-            this.socket.on('done', onDone);
+            this.socket.on('step',         onStep);
+            this.socket.on('sources',      onSources);
+            this.socket.on('done',         onDone);
             this.socket.on('stream_error', onError);
             this.socket.emit('agent', { question, universe });
         });
@@ -574,5 +554,5 @@ export class ChatService {
         return this.http.delete(`${this.apiUrl}/chat/session`, { headers: this.getHeaders() });
     }
 
-    getSessionId(): string { return this.sessionId; }
+    getDeviceId(): string { return this.deviceId; }
 }

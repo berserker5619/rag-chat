@@ -1,9 +1,8 @@
 const express = require('express');
 const router  = express.Router();
 const rag     = require('../services/rag');
-const { cache }  = require('../middleware/cache');
-const { queue }  = require('../middleware/queue');
-const { store }  = require('../middleware/session');
+const { cache } = require('../middleware/cache');
+const { queue } = require('../middleware/queue');
 
 // ── Shallow health ──────────────────────────────────────────────────────────
 
@@ -44,10 +43,9 @@ router.get('/stats', async (req, res) => {
   try {
     const ragStats = await rag.stats();
     res.json({
-      rag    : ragStats,
-      cache  : cache.stats(),
-      queue  : queue.stats(),
-      session: store.stats(),
+      rag      : ragStats,
+      cache    : cache.stats(),
+      queue    : queue.stats(),
       timestamp: new Date().toISOString()
     });
   } catch (err) {
