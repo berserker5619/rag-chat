@@ -7,9 +7,8 @@
 │                  Android APK                         │
 │         (Ionic Angular + Capacitor)                  │
 │                                                      │
-│  Universe selector tabs:                             │
-│  🌐 All  🏴‍☠️ One Piece  🍥 Naruto  ⚔️ Bleach         │
-│  👹 AOT  👁️ Tokyo Ghoul  📓 Death Note               │
+│  Universe tabs: All · One Piece · Naruto · Bleach    │
+│                 AOT · Tokyo Ghoul · Death Note        │
 │                                                      │
 │  Auth: HttpOnly cookie (auto-sent by WebView)        │
 │  Guest: x-device-id header (client UUID)             │
