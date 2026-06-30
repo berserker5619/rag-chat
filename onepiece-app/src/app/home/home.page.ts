@@ -66,6 +66,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
   showScrollFab    : boolean    = false;
   bookmarkedIds    : Set<string> = new Set();
   serverOffline    : boolean    = false;
+  tipsExpanded     : boolean    = true;
 
   readonly maxLength = 500;
   get charCount(): number { return this.question.length; }
@@ -155,6 +156,15 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
     return this.messages.length === 1 && this.messages[0].id === 'welcome';
   }
 
+  get hasRealMessages(): boolean {
+    return this.messages.some(m => m.id !== 'welcome');
+  }
+
+  toggleTips() {
+    this.tipsExpanded = !this.tipsExpanded;
+    Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
+  }
+
   private subs         : Subscription[] = [];
   private shouldScroll : boolean        = false;
   private expandedSteps: Set<string>    = new Set();
@@ -192,6 +202,8 @@ export class HomePage implements OnInit, OnDestroy, AfterViewChecked {
         this.messages     = msgs;
         this.shouldScroll = true;
         if (msgs.length === 0 && this.historyLoaded) this.showWelcome();
+        // Auto-collapse tips once a real conversation starts
+        if (msgs.some(m => m.id !== 'welcome')) this.tipsExpanded = false;
       }),
       this.chatService.loading$.subscribe(l => this.loading = l),
       this.chatService.agentMode$.subscribe(a => this.agentMode = a),

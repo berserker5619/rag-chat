@@ -60,23 +60,35 @@
 
   <div class="message-list" #messageList (scroll)="onMessageListScroll($event)">
 
-    <!-- Empty state -->
-    <div class="empty-state" *ngIf="messages.length === 0">
-      <div class="empty-icon">{{ activeUniverse.emoji }}</div>
-      <h2 class="empty-title">OtakuAI</h2>
-      <p class="empty-sub">Ask anything about {{ activeUniverse.label === 'All' ? 'anime & manga' : activeUniverse.label }}</p>
-      <div class="empty-chips-label">
-        <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
-        {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
-      </div>
-      <div class="empty-chips">
-        <span
-          *ngFor="let chip of activeChips"
-          class="chip"
-          [class.agent-chip]="agentMode"
-          (click)="askChip(chip)">
-          {{ chip }}
+    <!-- Persistent collapsible intro + chips panel -->
+    <div class="tips-panel" [class.tips-expanded]="tipsExpanded">
+      <div class="tips-header" (click)="toggleTips()">
+        <span class="tips-header-left">
+          <span class="tips-emoji">{{ activeUniverse.emoji }}</span>
+          <span class="tips-label">
+            {{ activeUniverse.label === 'All' ? 'Ask anything anime & manga' : 'Ask about ' + activeUniverse.label }}
+          </span>
         </span>
+        <ion-icon
+          [name]="tipsExpanded ? 'chevron-up-outline' : 'chevron-down-outline'"
+          class="tips-chevron">
+        </ion-icon>
+      </div>
+
+      <div class="tips-body" [class.tips-body-visible]="tipsExpanded">
+        <div class="tips-chips-label">
+          <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
+          {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
+        </div>
+        <div class="tips-chips">
+          <span
+            *ngFor="let chip of activeChips"
+            class="chip"
+            [class.agent-chip]="agentMode"
+            (click)="askChip(chip)">
+            {{ chip }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -200,22 +212,6 @@
 
     </ng-container>
 
-    <!-- Chips shown below the welcome message -->
-    <div *ngIf="isWelcomeOnly" class="welcome-chips">
-      <div class="empty-chips-label">
-        <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
-        {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
-      </div>
-      <div class="empty-chips">
-        <span
-          *ngFor="let chip of activeChips"
-          class="chip"
-          [class.agent-chip]="agentMode"
-          (click)="askChip(chip)">
-          {{ chip }}
-        </span>
-      </div>
-    </div>
 
     <div style="height: 16px"></div>
 
