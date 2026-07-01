@@ -73,6 +73,7 @@ jobs:
 
       - name: Sign APK
         run: |
+          mkdir -p onepiece-app/android/app/release
           BUILD_TOOLS=$(ls $ANDROID_SDK_ROOT/build-tools | sort -V | tail -1)
           $ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/apksigner sign \
             --ks onepiece-app/android/app/onepiece.jks \
