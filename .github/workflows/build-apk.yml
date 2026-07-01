@@ -1,0 +1,90 @@
+name: Build & Sign APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: onepiece-app/package-lock.json
+
+      - name: Install npm dependencies
+        working-directory: onepiece-app
+        run: npm ci
+
+      - name: Angular production build
+        working-directory: onepiece-app
+        run: npm run build -- --configuration production
+
+      - name: Capacitor sync android
+        working-directory: onepiece-app
+        run: npx cap sync android
+
+      - name: Set Android SDK path
+        working-directory: onepiece-app/android
+        run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+
+      - name: Make gradlew executable
+        working-directory: onepiece-app/android
+        run: chmod +x gradlew
+
+      - name: Gradle assembleRelease
+        working-directory: onepiece-app/android
+        run: ./gradlew assembleRelease
+
+      - name: Generate signing key
+        run: |
+          keytool -genkeypair \
+            -keystore onepiece-app/android/app/onepiece.jks \
+            -alias onepiece \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 1 \
+            -storepass onepiece123 \
+            -keypass onepiece123 \
+            -dname "CN=OtakuAI Build ${{ github.run_number }}, OU=CI, O=OtakuAI, C=US"
+
+      - name: Sign APK
+        run: |
+          BUILD_TOOLS=$(ls $ANDROID_SDK_ROOT/build-tools | sort -V | tail -1)
+          $ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/apksigner sign \
+            --ks onepiece-app/android/app/onepiece.jks \
+            --ks-key-alias onepiece \
+            --ks-pass pass:onepiece123 \
+            --key-pass pass:onepiece123 \
+            --out onepiece-app/android/app/release/app-release.apk \
+            onepiece-app/android/app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: otakuai-release-${{ github.run_number }}
+          path: onepiece-app/android/app/release/app-release.apk
+          retention-days: 30
