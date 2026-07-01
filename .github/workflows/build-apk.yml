@@ -37,7 +37,7 @@ jobs:
 
       - name: Install npm dependencies
         working-directory: onepiece-app
-        run: npm install --no-audit --no-fund
+        run: npm ci --legacy-peer-deps
 
       - name: Angular production build
         working-directory: onepiece-app
