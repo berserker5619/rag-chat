@@ -80,12 +80,12 @@ jobs:
             --ks-key-alias onepiece \
             --ks-pass pass:onepiece123 \
             --key-pass pass:onepiece123 \
-            --out onepiece-app/android/app/release/app-release.apk \
+            --out onepiece-app/android/app/release/otakuai-debug.apk \
             onepiece-app/android/app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: otakuai-release-${{ github.run_number }}
-          path: onepiece-app/android/app/release/app-release.apk
+          name: otakuai-debug-${{ github.run_number }}
+          path: onepiece-app/android/app/release/otakuai-debug.apk
           retention-days: 30
