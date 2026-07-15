@@ -376,3 +376,32 @@ Fix: `authInterceptor` (`onepiece-app/src/app/interceptors/auth.interceptor.ts`)
 #### 4. UI — persistent collapsible intro/chips panel
 
 Replaced the old `empty-state` div (only shown when no messages) and `welcome-chips` block (only shown after the welcome message) with a single `tips-panel` component that is always visible at the top of the message list. The panel has a header row (universe emoji + label + chevron icon) and a collapsible body containing the sample question chips. The panel auto-expands on fresh start and auto-collapses when the first real user message appears. Users can tap the header at any time to toggle it. Open/close is animated with a `max-height` CSS transition for a smooth feel.
+
+---
+
+## 2026-07-01
+
+### CI/CD — GitHub Actions APK build pipeline
+
+**New file:** `.github/workflows/build-apk.yml`
+
+Automated the full APK build on every push to `main` via GitHub Actions (ubuntu-latest). Pipeline mirrors `build-apk.ps1`:
+
+1. Angular production build (`npm ci --legacy-peer-deps`)
+2. Capacitor sync (`npx cap sync android`)
+3. Gradle assembleRelease
+4. Fresh signing key generated per build via `keytool` (RSA 2048, validity 1 day)
+5. APK signed with `apksigner`
+6. Signed APK uploaded as artifact `otakuai-debug-<run_number>` (retained 30 days)
+
+**Issues fixed during rollout:**
+- `npm ci` failed — lockfile generated with Node 20, `@capacitor` requires Node ≥ 22. Bumped to Node 22, temporarily switched to `npm install`, then regenerated `package-lock.json` locally with Node 24 and restored `npm ci --legacy-peer-deps` (Angular peer dep conflict between minor versions requires `--legacy-peer-deps`)
+- `invalid source release: 21` — Capacitor Android source target is Java 21, workflow was installing JDK 17. Bumped to JDK 21.
+- `FileNotFoundException: app-release.apk` — `apksigner --out` dir doesn't exist on CI runner. Added `mkdir -p` before signing step.
+- APK renamed from default `app-release.apk` to `otakuai-debug.apk`
+
+**Key design decision — new key per build:** No keystore stored as a GitHub Secret. A fresh keypair is generated on each run, so no secrets are needed. Tradeoff: APK signature changes every build — requires `adb uninstall` before `adb install` (can't use `adb install -r`).
+
+**Gradle caching:** `~/.gradle/caches` and `~/.gradle/wrapper` cached by Gradle file hash — speeds up subsequent builds.
+
+**Status:** Pipeline green. Build time ~4 minutes. Artifact available under Actions → run → Artifacts.
