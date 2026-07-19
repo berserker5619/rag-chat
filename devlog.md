@@ -1,4 +1,4 @@
-# One Piece AI — Dev Log
+# Unified App — Dev Log
 
 ---
 
@@ -405,3 +405,102 @@ Automated the full APK build on every push to `main` via GitHub Actions (ubuntu-
 **Gradle caching:** `~/.gradle/caches` and `~/.gradle/wrapper` cached by Gradle file hash — speeds up subsequent builds.
 
 **Status:** Pipeline green. Build time ~4 minutes. Artifact available under Actions → run → Artifacts.
+
+---
+
+## 2026-07-19
+
+### Merged OtakuAI + Dark Archive into unified config-driven codebase
+
+**Motivation:** Two parallel codebases (onepiece-api + foundation-api, onepiece-app + foundation-app) meant every bug fix and feature had to be applied twice. Both apps share identical architecture — only persona, data, and minor feature flags differ.
+
+**New structure:**
+```
+unified-api/   ← replaces onepiece-api + foundation-api
+unified-app/   ← replaces onepiece-app + foundation-app
+onepiece-rag/  ← unchanged (OtakuAI, port 8000)
+foundation-rag/ ← unchanged (Dark Archive, port 8001)
+start-unified.ps1 ← replaces start-all.ps1
+```
+
+---
+
+### unified-api — single server, dual persona routing
+
+**Key architectural change:** Instead of two Express servers (ports 3000 + 3001) behind a proxy, one server on port 3001 routes both personas via `/:persona(otakuai|darkarchive)` path prefix.
+
+**`src/config/index.js`:**
+- Exports `configs` map with both persona configs (dbName, ragUrl, hasUniverses, hasCache, hasQueue)
+- No `APP_ID` env var needed — server always serves both
+
+**`src/config/db.js` (new):**
+- Opens two Mongoose connections at startup via `connectAll(configs)`
+- Registers User + ChatSession models on each connection
+- `getModel(appId, 'User')` returns model bound to correct connection
+
+**`src/app.js`:**
+- Per-persona router injects `req.appId`, `req.appConfig`, `req.User`, `req.ChatSession`, `req.rag`
+- Cache and queue created as factories (`createCache(cfg)`, `createQueue(cfg)`) — each persona gets its own instance
+- OtakuAI gets cache + queue; Dark Archive gets neither
+
+**`src/socket/index.js`:**
+- Two Socket.IO instances, one per persona, with separate `path` options: `/${appId}/socket.io`
+
+**`src/services/rag.js`:**
+- Cached axios clients by URL; all functions take `ragUrl` as first param
+
+**Auth session:**
+- `authSession.js` now uses `unified_sessions` MongoDB DB (persona-agnostic)
+- Sessions work across both personas (shared cookie)
+
+---
+
+### unified-app — Angular build configurations
+
+**`angular.json` configurations:**
+- `production` (default) → Dark Archive prod → `environment.prod.ts`
+- `otakuai` → OtakuAI dev → `environment.otakuai.ts`
+- `production-otakuai` → OtakuAI prod → `environment.otakuai.prod.ts`
+
+**Environment files updated:**
+- All four environments include `socketPath` field: `/otakuai/socket.io` or `/darkarchive/socket.io`
+- Production environments point to ngrok: `https://precisely-nearby-foal.ngrok-free.app/{persona}`
+
+**`chat.service.ts`:**
+- Socket init extracts origin from `apiUrl` via `new URL(apiUrl).origin`
+- Passes `environment.socketPath` explicitly to `io()` — required because both personas share the same domain
+
+**`angular.json` bug fix:**
+- `anyComponentStyle` budget raised from 4kb to 16kb in both `production` and `production-otakuai` configs
+- `index` for `otakuai` and `production-otakuai` changed from string to `{input, output}` object — Angular was preserving the source filename (`index.otakuai.html`) instead of outputting `index.html`, breaking `cap sync android`
+
+---
+
+### Android — dual APK from single project
+
+**Problem:** Two apps on one device need different package IDs and names, but share the same Java source.
+
+**Solution:** Per-build PowerShell swaps 4 files before Gradle, restores after:
+1. `build.gradle` → `applicationId` only (`com.otakuai.app` / `com.darkarchive.app`)
+2. `values/strings.xml` → `app_name`
+3. `mipmap-*/ic_launcher_foreground.png` → copy from `_otakuai` or `_dark` stored variant
+4. `values/ic_launcher_background.xml` → `#0A0A14` or `#140000`
+
+**Critical lesson — `namespace` vs `applicationId`:**
+First build changed both `namespace` and `applicationId` to `com.darkarchive.app`. Result: `ClassNotFoundException: com.darkarchive.app.MainActivity` — Android resolves `.MainActivity` against `namespace`, so it looked for a class in the wrong package. Fix: `namespace` stays `com.otakuai.app` always (matches Java source), only `applicationId` changes.
+
+**Custom adaptive icons:**
+- Generated 108dp-canvas foreground PNGs using .NET `System.Drawing` in PowerShell
+- Icon drawn at 75% of canvas (Material adaptive icon safe zone)
+- Sizes: mdpi=108, hdpi=162, xhdpi=216, xxhdpi=324, xxxhdpi=432
+- OtakuAI: dark blue background (`#0A0A14`), cyan torii gate icon
+- Dark Archive: dark red background (`#140000`), dark variant icon
+- Both `_otakuai` and `_dark` PNG variants committed alongside active `ic_launcher_foreground.png`
+
+**BOM issue:** PowerShell 5.1 `Set-Content -Encoding UTF8` adds a UTF-8 BOM. Gradle rejects BOM in `build.gradle`. Fix: use `[System.IO.File]::WriteAllText(path, content, New-Object System.Text.UTF8Encoding $false)` for all Android file writes.
+
+**Install notes:**
+- Use `assembleDebug` (auto-signed with debug key) — no keystore needed
+- `adb uninstall <package>` required before reinstall when signature changes (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)
+
+**Status:** Both APKs installed on physical device. OtakuAI (`com.otakuai.app`) and Dark Archive (`com.darkarchive.app`) coexist with correct names and custom icons.
