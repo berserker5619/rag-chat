@@ -1,0 +1,656 @@
+// ── Toolbar ──────────────────────────────────────────────────────────────────
+
+.app-toolbar {
+  --background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+
+  .title-wrap {
+    display    : flex;
+    align-items: center;
+    gap        : 8px;
+  }
+
+  .title-text {
+    font-size  : 20px;
+    font-weight: 800;
+    background : linear-gradient(90deg, var(--c-blue), var(--c-pink));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    letter-spacing: 1px;
+  }
+
+  .title-badge {
+    font-size     : 9px;
+    font-weight   : 700;
+    color         : var(--c-cyan);
+    border        : 1px solid currentColor;
+    border-radius : 4px;
+    padding       : 1px 5px;
+    letter-spacing: 1px;
+    opacity       : 0.85;
+  }
+
+  ion-button {
+    --padding-start: 6px;
+    --padding-end  : 6px;
+
+    ion-icon {
+      font-size : 22px;
+      transition: color 0.2s ease, filter 0.2s ease, transform 0.15s ease;
+    }
+
+    &:active ion-icon { transform: scale(0.85); }
+  }
+
+  .toolbar-icon {
+    color     : var(--c-blue);
+    font-size : 22px;
+    transition: color 0.2s ease;
+  }
+
+  .icon-moon {
+    color : var(--c-purple);
+    filter: drop-shadow(0 0 5px rgba(var(--c-purple-rgb), 0.5));
+  }
+
+  .icon-sun {
+    color : #f5a623;
+    filter: drop-shadow(0 0 6px rgba(245, 166, 35, 0.6));
+  }
+
+  .icon-agent {
+    color     : var(--c-muted);
+    font-size : 22px;
+    transition: color 0.2s ease, filter 0.2s ease;
+  }
+
+  .neon-active {
+    color    : var(--c-blue);
+    filter   : drop-shadow(0 0 6px var(--c-blue));
+    animation: neon-pulse 2s ease-in-out infinite;
+  }
+}
+
+@keyframes neon-pulse {
+  0%, 100% { filter: drop-shadow(0 0 4px var(--c-blue)); }
+  50%       { filter: drop-shadow(0 0 10px var(--c-blue)); }
+}
+
+// ── Universe bar ─────────────────────────────────────────────────────────────
+
+.universe-bar {
+  display   : flex;
+  gap       : 6px;
+  padding   : 8px 12px 8px;
+  background: var(--c-surface);
+  border-bottom: 1px solid var(--c-border);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+.universe-chip {
+  display      : flex;
+  align-items  : center;
+  gap          : 5px;
+  padding      : 6px 14px;
+  border-radius: 20px;
+  border       : 1px solid var(--c-border);
+  background   : transparent;
+  cursor       : pointer;
+  white-space  : nowrap;
+  flex-shrink  : 0;
+  transition   : all 0.2s ease;
+
+  .universe-emoji { font-size: 14px; }
+  .universe-label { font-size: 12px; font-weight: 600; color: var(--c-muted); transition: color 0.2s ease; }
+
+  &:active { opacity: 0.7; }
+
+  &.universe-active {
+    border-color: var(--c-blue);
+    background  : rgba(var(--c-blue-rgb), 0.08);
+    box-shadow  : 0 0 10px rgba(var(--c-blue-rgb), 0.15);
+
+    .universe-label { color: var(--c-blue); }
+  }
+}
+
+// ── Offline / status bars ────────────────────────────────────────────────────
+
+.offline-banner {
+  display    : flex;
+  align-items: center;
+  gap        : 8px;
+  background : rgba(255, 59, 48, 0.1);
+  border-bottom: 1px solid rgba(255, 59, 48, 0.25);
+  padding    : 6px 16px;
+  font-size  : 12px;
+  color      : #ff6b5b;
+  ion-icon   { font-size: 15px; }
+}
+
+.agent-bar {
+  display    : flex;
+  align-items: center;
+  gap        : 6px;
+  background : linear-gradient(90deg, rgba(var(--c-blue-rgb), 0.07), transparent);
+  border-bottom: 1px solid rgba(var(--c-blue-rgb), 0.15);
+  padding    : 5px 16px;
+  font-size  : 12px;
+  color      : rgba(var(--c-blue-rgb), 0.85);
+  ion-icon   { font-size: 13px; color: var(--c-blue); }
+}
+
+.agent-bar-dot {
+  width        : 6px;
+  height       : 6px;
+  border-radius: 50%;
+  background   : var(--c-blue);
+  box-shadow   : 0 0 6px var(--c-blue);
+  animation    : neon-pulse 1.5s ease-in-out infinite;
+  flex-shrink  : 0;
+}
+
+.agent-bar-entries {
+  margin-left: auto;
+  font-size  : 11px;
+  opacity    : 0.6;
+}
+
+.stats-bar {
+  display    : flex;
+  align-items: center;
+  gap        : 5px;
+  padding    : 4px 16px;
+  font-size  : 11px;
+  color      : var(--c-muted);
+  border-bottom: 1px solid var(--c-border);
+  background : var(--c-surface);
+  ion-icon   { font-size: 12px; }
+}
+
+// ── Content + layout ─────────────────────────────────────────────────────────
+
+.chat-content { --background: var(--c-bg); }
+
+.message-list {
+  height   : 100%;
+  overflow-y: auto;
+  padding  : 16px 12px;
+}
+
+.messages-inner {
+  display       : flex;
+  flex-direction: column;
+  gap           : 14px;
+  max-width     : 800px;
+  margin        : 0 auto;
+}
+
+// ── Welcome card ─────────────────────────────────────────────────────────────
+
+.welcome-card {
+  background   : var(--c-surface);
+  border       : 1px solid var(--c-border);
+  border-radius: 16px;
+  padding      : 20px 24px;
+  box-shadow   : 0 2px 16px rgba(var(--c-blue-rgb), 0.06);
+}
+
+.welcome-body {
+  color      : var(--c-text);
+  font-size  : 14px;
+  line-height: 1.65;
+
+  p { margin: 0 0 8px; }
+  p:last-child { margin-bottom: 0; }
+
+  strong { color: var(--c-blue); font-weight: 700; }
+}
+
+// ── Tips panel ───────────────────────────────────────────────────────────────
+
+.tips-panel {
+  border-radius: 14px;
+  border       : 1px solid var(--c-border);
+  background   : var(--c-surface);
+  overflow     : hidden;
+  flex-shrink  : 0;
+  transition   : box-shadow 0.25s ease, border-color 0.25s ease;
+
+  &.tips-expanded {
+    box-shadow  : 0 2px 16px rgba(var(--c-blue-rgb), 0.08);
+    border-color: rgba(var(--c-blue-rgb), 0.25);
+  }
+}
+
+.tips-header {
+  display        : flex;
+  align-items    : center;
+  justify-content: space-between;
+  padding        : 11px 14px;
+  cursor         : pointer;
+  user-select    : none;
+  -webkit-user-select: none;
+  gap            : 8px;
+
+  &:active { opacity: 0.7; }
+}
+
+.tips-header-left {
+  display    : flex;
+  align-items: center;
+  gap        : 8px;
+}
+
+.tips-emoji { font-size: 18px; line-height: 1; }
+
+.tips-label {
+  font-size  : 13px;
+  font-weight: 600;
+  color      : var(--c-text);
+}
+
+.tips-chevron {
+  font-size  : 14px;
+  color      : var(--c-muted);
+  flex-shrink: 0;
+}
+
+.tips-body {
+  max-height: 0;
+  overflow  : hidden;
+  transition: max-height 0.3s ease, padding 0.25s ease;
+  padding   : 0 14px;
+
+  &.tips-body-visible {
+    max-height: 500px;
+    padding   : 0 14px 14px;
+  }
+}
+
+.tips-chips-label {
+  display       : flex;
+  align-items   : center;
+  gap           : 5px;
+  font-size     : 11px;
+  color         : var(--c-muted);
+  margin-bottom : 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  ion-icon { font-size: 12px; }
+}
+
+.tips-chips {
+  display  : flex;
+  flex-wrap: wrap;
+  gap      : 8px;
+}
+
+.chip {
+  display      : inline-block;
+  font-size    : 12px;
+  color        : var(--c-blue);
+  border       : 1px solid rgba(var(--c-blue-rgb), 0.3);
+  border-radius: 20px;
+  padding      : 6px 13px;
+  background   : rgba(var(--c-blue-rgb), 0.05);
+  cursor       : pointer;
+  user-select  : none;
+  transition   : background 0.15s ease, transform 0.1s ease;
+
+  &:active { background: rgba(var(--c-blue-rgb), 0.18); transform: scale(0.96); }
+
+  &.agent-chip {
+    color     : var(--c-pink);
+    border    : 1px solid rgba(var(--c-pink-rgb), 0.3);
+    background: rgba(var(--c-pink-rgb), 0.05);
+
+    &:active { background: rgba(var(--c-pink-rgb), 0.18); }
+  }
+}
+
+// ── Message rows ─────────────────────────────────────────────────────────────
+
+.message-row {
+  display    : flex;
+  align-items: flex-end;
+  gap        : 8px;
+  animation  : slideIn 0.22s ease;
+}
+
+.user-row      { justify-content: flex-end; }
+.assistant-row { justify-content: flex-start; }
+
+@keyframes slideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+// ── Avatar ───────────────────────────────────────────────────────────────────
+
+.avatar {
+  width          : 34px;
+  height         : 34px;
+  border-radius  : 50%;
+  background     : var(--c-surface-2);
+  border         : 1px solid var(--c-border);
+  display        : flex;
+  align-items    : center;
+  justify-content: center;
+  font-size      : 17px;
+  flex-shrink    : 0;
+
+  &.agent-avatar {
+    border-color: var(--c-blue);
+    box-shadow  : 0 0 10px rgba(var(--c-blue-rgb), 0.25);
+  }
+}
+
+// ── Message bubbles ───────────────────────────────────────────────────────────
+
+.message {
+  max-width    : 76%;
+  border-radius: 18px;
+  padding      : 12px 16px;
+
+  &.user-message {
+    background   : linear-gradient(135deg, var(--c-user-from), var(--c-user-to));
+    border-radius: 18px 18px 4px 18px;
+    box-shadow   : 0 4px 18px rgba(var(--c-pink-rgb), 0.22);
+  }
+
+  &.assistant-message {
+    background   : var(--c-surface);
+    border-radius: 4px 18px 18px 18px;
+    border       : 1px solid var(--c-border);
+    box-shadow   : 0 1px 6px rgba(0,0,0,0.05);
+  }
+
+  &.agent-message {
+    border-color: rgba(var(--c-blue-rgb), 0.25);
+    box-shadow  : 0 0 18px rgba(var(--c-blue-rgb), 0.06);
+  }
+
+  &.streaming { border-color: rgba(var(--c-blue-rgb), 0.4); }
+}
+
+.message-text {
+  color      : var(--c-text);
+  font-size  : 14px;
+  line-height: 1.6;
+  margin     : 0;
+  word-break : break-word;
+
+  &.user-text { color: #fff; white-space: pre-wrap; }
+
+  // Markdown output
+  p  { margin: 0 0 8px; }
+  p:last-child { margin-bottom: 0; }
+  ul, ol { margin: 4px 0 8px; padding-left: 20px; }
+  li { margin-bottom: 3px; }
+  code { background: rgba(var(--c-blue-rgb), 0.08); border-radius: 4px; padding: 1px 5px; font-size: 13px; }
+  pre  { background: rgba(0,0,0,0.06); border-radius: 8px; padding: 10px 12px; overflow-x: auto; margin: 6px 0; }
+  strong { font-weight: 700; }
+  em     { font-style: italic; }
+}
+
+.message-meta {
+  display        : flex;
+  justify-content: flex-end;
+  margin-top     : 5px;
+}
+
+// ── Thinking dots ─────────────────────────────────────────────────────────────
+
+.thinking {
+  display    : flex;
+  gap        : 5px;
+  padding    : 4px 0;
+  align-items: center;
+
+  span {
+    width        : 8px;
+    height       : 8px;
+    border-radius: 50%;
+    animation    : bounce 1.2s infinite;
+
+    &:nth-child(1) { background: var(--c-blue);   box-shadow: 0 0 6px var(--c-blue); }
+    &:nth-child(2) { background: var(--c-purple);  box-shadow: 0 0 6px var(--c-purple); animation-delay: 0.2s; }
+    &:nth-child(3) { background: var(--c-pink);    box-shadow: 0 0 6px var(--c-pink);   animation-delay: 0.4s; }
+  }
+}
+
+@keyframes bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30%           { transform: translateY(-6px); opacity: 1; }
+}
+
+// ── Sources ───────────────────────────────────────────────────────────────────
+
+.sources {
+  display    : flex;
+  flex-wrap  : wrap;
+  gap        : 4px;
+  margin-top : 10px;
+  align-items: center;
+  ion-icon   { color: var(--c-muted); font-size: 12px; }
+}
+
+.source-chip {
+  font-size    : 10px;
+  color        : var(--c-blue);
+  background   : rgba(var(--c-blue-rgb), 0.07);
+  border       : 1px solid rgba(var(--c-blue-rgb), 0.22);
+  border-radius: 12px;
+  padding      : 2px 8px;
+  cursor       : pointer;
+  transition   : background 0.15s ease;
+  &:active { background: rgba(var(--c-blue-rgb), 0.18); }
+}
+
+// ── Message actions ───────────────────────────────────────────────────────────
+
+.message-actions {
+  display        : flex;
+  align-items    : center;
+  justify-content: space-between;
+  margin-top     : 8px;
+  padding-top    : 6px;
+  border-top     : 1px solid rgba(var(--c-blue-rgb), 0.08);
+
+  ion-button {
+    --padding-start: 4px;
+    --padding-end  : 4px;
+    height         : 26px;
+    color          : var(--c-muted);
+  }
+}
+
+.star-active {
+  color : #f5a623;
+  filter: drop-shadow(0 0 4px rgba(245, 166, 35, 0.6));
+}
+
+.time { font-size: 10px; color: var(--c-muted); }
+
+// ── Agent steps ───────────────────────────────────────────────────────────────
+
+.agent-steps { margin-bottom: 10px; font-size: 12px; }
+
+.step-live { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+
+.step-thought {
+  display: flex; align-items: flex-start; gap: 5px;
+  color: var(--c-purple); font-style: italic; line-height: 1.4;
+  ion-icon { font-size: 12px; flex-shrink: 0; margin-top: 2px; }
+}
+
+.step-action {
+  display: flex; align-items: center; gap: 5px;
+  color: var(--c-blue); font-weight: 500;
+  ion-icon { font-size: 12px; }
+}
+
+.step-obs {
+  display: flex; align-items: center; gap: 5px;
+  color: var(--c-cyan);
+  ion-icon { font-size: 12px; }
+}
+
+.step-status {
+  display: flex; align-items: center; gap: 5px;
+  color: rgba(255, 165, 0, 0.8); font-style: italic; font-size: 11px;
+  ion-icon { font-size: 12px; }
+}
+
+.step-spinner {
+  display         : inline-block;
+  width           : 8px;
+  height          : 8px;
+  border          : 1.5px solid rgba(var(--c-blue-rgb), 0.3);
+  border-top-color: var(--c-blue);
+  border-radius   : 50%;
+  animation       : spin 0.7s linear infinite;
+  margin-left     : 4px;
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.step-analyzing {
+  display: flex; align-items: center; gap: 4px;
+  color: rgba(var(--c-blue-rgb), 0.7); margin-top: 4px;
+
+  span {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--c-blue); box-shadow: 0 0 4px var(--c-blue);
+    animation: bounce 1.2s infinite;
+    &:nth-child(2) { animation-delay: 0.2s; }
+    &:nth-child(3) { animation-delay: 0.4s; }
+  }
+}
+
+.steps-summary {
+  display      : flex; align-items: center; gap: 6px;
+  color        : rgba(var(--c-blue-rgb), 0.7); cursor: pointer;
+  padding      : 4px 0; margin-bottom: 8px;
+  border-bottom: 1px solid rgba(var(--c-blue-rgb), 0.15);
+  user-select  : none;
+  ion-icon { font-size: 13px; }
+  .chevron { margin-left: auto; font-size: 12px; }
+  &:active { opacity: 0.7; }
+}
+
+.steps-expanded {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 4px 0 8px;
+}
+
+.step-item { display: flex; }
+
+.agent-answer {
+  border-top : 1px solid rgba(var(--c-blue-rgb), 0.12);
+  padding-top: 8px;
+  margin-top : 4px;
+}
+
+// ── Input area ────────────────────────────────────────────────────────────────
+
+.input-toolbar {
+  --background  : var(--c-surface);
+  --border-color: var(--c-border);
+  padding       : 8px 12px;
+}
+
+.input-container {
+  display      : flex;
+  align-items  : flex-end;
+  gap          : 8px;
+  background   : var(--c-surface-2);
+  border-radius: 26px;
+  padding      : 4px 4px 4px 16px;
+  border       : 1.5px solid var(--c-border);
+  transition   : border-color 0.2s ease, box-shadow 0.2s ease;
+  max-width    : 800px;
+  margin       : 0 auto;
+
+  &:focus-within {
+    border-color: rgba(var(--c-blue-rgb), 0.5);
+    box-shadow  : 0 0 14px rgba(var(--c-blue-rgb), 0.1);
+  }
+
+  &.agent-input {
+    border-color: rgba(var(--c-blue-rgb), 0.4);
+    box-shadow  : 0 0 16px rgba(var(--c-blue-rgb), 0.1);
+  }
+}
+
+.chat-input {
+  flex               : 1;
+  --background       : transparent;
+  --color            : var(--c-text);
+  --placeholder-color: var(--c-muted);
+  --padding-top      : 8px;
+  --padding-bottom   : 8px;
+  font-size          : 15px;
+  max-height         : 120px;
+}
+
+.send-button {
+  --background        : transparent;
+  --box-shadow        : none;
+  --border-width      : 0;
+  --inner-border-width: 0;
+  --padding-start     : 0;
+  --padding-end       : 0;
+  width               : 42px;
+  height              : 42px;
+  flex-shrink         : 0;
+  margin              : 0;
+
+  ion-icon { color: var(--c-blue); font-size: 22px; }
+
+  &[disabled] ion-icon { opacity: 0.35; }
+}
+
+// ── Scroll FAB ────────────────────────────────────────────────────────────────
+
+.scroll-fab {
+  position       : absolute;
+  bottom         : 16px;
+  right          : 16px;
+  width          : 40px;
+  height         : 40px;
+  border-radius  : 50%;
+  background     : var(--c-surface);
+  border         : 1.5px solid rgba(var(--c-blue-rgb), 0.35);
+  box-shadow     : 0 0 14px rgba(var(--c-blue-rgb), 0.2);
+  display        : flex;
+  align-items    : center;
+  justify-content: center;
+  cursor         : pointer;
+  z-index        : 10;
+  animation      : fadeIn 0.2s ease;
+  ion-icon { font-size: 22px; color: var(--c-blue); }
+  &:active { opacity: 0.7; }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+// ── Char counter ──────────────────────────────────────────────────────────────
+
+.char-counter {
+  font-size     : 11px;
+  color         : var(--c-muted);
+  flex-shrink   : 0;
+  align-self    : flex-end;
+  padding-bottom: 10px;
+  transition    : color 0.2s ease;
+  &.char-warn { color: var(--c-pink); }
+}

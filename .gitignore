@@ -10,7 +10,7 @@ venv/
 *.jks
 ngrok.yml
 
-# RAG data (large files — regenerate with scrape_wiki.py + build_index_anime.py)
+# RAG data (large files — regenerate with scrape/build scripts)
 onepiece-rag/onepiece_data.json
 onepiece-rag/onepiece_chroma_db/
 onepiece-rag/naruto_data.json
@@ -29,20 +29,30 @@ onepiece-rag/failed_chunks.json
 onepiece-rag/*_failed_chunks.json
 onepiece-rag/*_scrape_progress.json
 
+foundation-rag/wiki_data.json
+foundation-rag/wiki_chroma_db/
+foundation-rag/*_failed_chunks.json
+foundation-rag/*_scrape_progress.json
+foundation-rag/index_log.txt
+foundation-rag/index_err.txt
+foundation-rag/scrape_err.txt
+foundation-rag/scrape_log.txt
+foundation-rag/index_progress.json
+
 # Node
 node_modules/
 npm-debug.log*
 
 # Angular build output
-onepiece-app/www/
-onepiece-app/.angular/
+unified-app/www/
+unified-app/.angular/
 
 # Android build artifacts
-onepiece-app/android/app/build/
-onepiece-app/android/build/
-onepiece-app/android/.gradle/
-onepiece-app/android/capacitor-cordova-android-plugins/build/
-onepiece-app/android/app/release/
+unified-app/android/app/build/
+unified-app/android/build/
+unified-app/android/.gradle/
+unified-app/android/capacitor-cordova-android-plugins/build/
+unified-app/android/app/release/
 
 # APK builds
 *.apk

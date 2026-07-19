@@ -1,0 +1,42 @@
+@import "@ionic/angular/css/core.css";
+@import "@ionic/angular/css/normalize.css";
+@import "@ionic/angular/css/structure.css";
+@import "@ionic/angular/css/typography.css";
+@import "@ionic/angular/css/display.css";
+@import "theme/variables.scss";
+
+* {
+  box-sizing  : border-box;
+  scrollbar-width: thin;
+  scrollbar-color: #1f1f1f #080808;
+}
+
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: #080808; }
+::-webkit-scrollbar-thumb { background: #2a0000; border-radius: 2px; }
+
+ion-app { background: #080808; }
+
+ion-content { --background: #080808; }
+
+ion-toolbar {
+  --background: #080808;
+  --color     : #c8c8c8;
+}
+
+// ── Per-persona theme tokens ─────────────────────────────────────────────────
+.theme-darkarchive {
+  --accent     : #cc0000;
+  --accent-dim : #8b0000;
+  --accent-glow: rgba(204, 0, 0, 0.45);
+  --accent-box : rgba(204, 0, 0, 0.5);
+  --accent-inset: rgba(204, 0, 0, 0.15);
+}
+
+.theme-otakuai {
+  --accent     : #00d4ff;
+  --accent-dim : #0088aa;
+  --accent-glow: rgba(0, 212, 255, 0.45);
+  --accent-box : rgba(0, 212, 255, 0.5);
+  --accent-inset: rgba(0, 212, 255, 0.15);
+}

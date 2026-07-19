@@ -1,0 +1,63 @@
+@import "@ionic/angular/css/core.css";
+@import "@ionic/angular/css/normalize.css";
+@import "@ionic/angular/css/structure.css";
+@import "@ionic/angular/css/typography.css";
+@import "@ionic/angular/css/display.css";
+@import "@ionic/angular/css/padding.css";
+@import "@ionic/angular/css/float-elements.css";
+@import "@ionic/angular/css/text-alignment.css";
+@import "@ionic/angular/css/text-transformation.css";
+@import "@ionic/angular/css/flex-utils.css";
+
+@import '@ionic/angular/css/palettes/dark.class.css';
+
+* {
+  -webkit-tap-highlight-color: transparent;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+:root { --ion-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+
+ion-content { --background: var(--c-bg); }
+
+ion-toolbar {
+  --background: var(--c-surface);
+  --color     : var(--c-text);
+}
+
+ion-header { box-shadow: 0 2px 16px rgba(0,0,0,0.4); }
+ion-footer { box-shadow: 0 -2px 16px rgba(0,0,0,0.4); }
+
+ion-button { --color: var(--c-blue); }
+
+// ── Shared form-item style (auth + profile pages) ─────────────────────────────
+
+.form-item {
+  --background              : rgba(var(--c-blue-rgb), 0.05);
+  --border-radius           : 8px;
+  --padding-start           : 12px;
+  --inner-padding-end       : 12px;
+  --color                   : var(--c-text);
+  --highlight-color-focused : var(--c-blue);
+  border-radius             : 8px;
+  margin-bottom             : 10px;
+  border                    : 1px solid rgba(var(--c-border), 0.25);
+}
+
+.form-item ion-label   { --color: var(--c-muted) !important; }
+.form-item ion-input   { --color: var(--c-text); --placeholder-color: var(--c-muted); }
+.form-item ion-select  { --color: var(--c-text); }
+
+// ── Misc ──────────────────────────────────────────────────────────────────────
+
+.stats-alert .alert-message {
+  white-space: pre-line;
+  font-size  : 13px;
+  line-height: 1.8;
+}
+
+.bookmarks-modal {
+  --background: var(--c-bg);
+
+  ion-modal { --border-radius: 20px 20px 0 0; }
+}

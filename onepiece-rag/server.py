@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import logging
 import uuid
@@ -6,7 +7,7 @@ import asyncio
 import time
 from dotenv import load_dotenv
 load_dotenv()
-from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor as _PoolExec
 from contextlib import asynccontextmanager
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -58,12 +59,21 @@ log = logging.getLogger("otakuai-server")
 universes: dict[str, dict] = {}   # key → {collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, display_name}
 reranker     = None
 executor     = ThreadPoolExecutor(max_workers=MAX_WORKERS)
-rate_limiter = defaultdict(list)
+rate_limiter: dict[str, list] = {}
 
 # ── BM25 tokenizer ────────────────────────────────────────────────────────────
 
 def tokenize(text: str) -> list:
     return re.findall(r'\w+', text.lower())
+
+async def _cleanup_rate_limiter():
+    while True:
+        await asyncio.sleep(RATE_LIMIT_WINDOW)
+        now   = time.time()
+        stale = [ip for ip, ts in list(rate_limiter.items())
+                 if not any(now - t < RATE_LIMIT_WINDOW for t in ts)]
+        for ip in stale:
+            rate_limiter.pop(ip, None)
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
 
@@ -143,6 +153,7 @@ async def lifespan(app: FastAPI):
         lambda n: _lookup(n, "all"),
     )
     log.info("Server ready")
+    asyncio.create_task(_cleanup_rate_limiter())
 
     yield
 
@@ -158,9 +169,18 @@ app = FastAPI(
     lifespan = lifespan
 )
 
+_cors_origins = (
+    [o.strip() for o in (os.getenv("ALLOWED_ORIGINS", "")).split(",") if o.strip()]
+    or [
+        "http://localhost:8100",
+        "https://localhost:8100",
+        "capacitor://localhost",
+        "ionic://localhost",
+    ]
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins     = ["*"],
+    allow_origins     = _cors_origins,
     allow_credentials = True,
     allow_methods     = ["*"],
     allow_headers     = ["*"],
@@ -169,11 +189,13 @@ app.add_middleware(
 # ── Rate limiter ──────────────────────────────────────────────────────────────
 
 def check_rate_limit(ip: str) -> bool:
-    now              = time.time()
-    rate_limiter[ip] = [t for t in rate_limiter[ip] if now - t < RATE_LIMIT_WINDOW]
-    if len(rate_limiter[ip]) >= RATE_LIMIT_REQUESTS:
+    now        = time.time()
+    timestamps = [t for t in rate_limiter.get(ip, []) if now - t < RATE_LIMIT_WINDOW]
+    if len(timestamps) >= RATE_LIMIT_REQUESTS:
+        rate_limiter[ip] = timestamps
         return False
-    rate_limiter[ip].append(now)
+    timestamps.append(now)
+    rate_limiter[ip] = timestamps
     return True
 
 # ── Input sanitization ────────────────────────────────────────────────────────
@@ -379,13 +401,17 @@ def _retrieve(question: str, universe: str = "all") -> tuple[list, list]:
         log.info(f"Retrieve [{universe}]: {len(chunks)} chunks")
         return chunks, sources
 
-    results = []
-    for anime_key, ud in universes.items():
+    def _run_one(item):
+        anime_key, ud = item
         try:
             c, s = _retrieve_one(question, ud)
-            results.append((anime_key, c, s))
+            return (anime_key, c, s)
         except Exception as e:
             log.warning(f"Retrieve failed for {anime_key}: {e}")
+            return None
+
+    with _PoolExec(max_workers=len(universes)) as pool:
+        results = [r for r in pool.map(_run_one, universes.items()) if r is not None]
 
     chunks, sources = _merge_rrf(results)
     log.info(f"Retrieve [all]: {len(universes)} universes → {len(chunks)} chunks")
@@ -439,13 +465,17 @@ def _lookup(name: str, universe: str = "all") -> tuple[list, list]:
         log.info(f"Lookup '{name}' [{universe}]: {len(chunks)} chunks")
         return chunks, sources
 
-    results = []
-    for anime_key, ud in universes.items():
+    def _run_one(item):
+        anime_key, ud = item
         try:
             c, s = _lookup_one(name, ud)
-            results.append((anime_key, c, s))
+            return (anime_key, c, s)
         except Exception as e:
             log.warning(f"Lookup failed for {anime_key}: {e}")
+            return None
+
+    with _PoolExec(max_workers=len(universes)) as pool:
+        results = [r for r in pool.map(_run_one, universes.items()) if r is not None]
 
     chunks, sources = _merge_rrf(results)
     log.info(f"Lookup '{name}' [all]: {len(universes)} universes → {len(chunks)} chunks")
@@ -471,7 +501,7 @@ def build_prompt(question: str, chunks: list, sources: list,
     history_text = ""
     if history:
         history_text = "\nConversation so far:\n"
-        history_text += "\n".join([f"{m.role}: {m.content}" for m in history[-3:]])
+        history_text += "\n".join([f"{m.role}: {m.content}" for m in history[-MAX_HISTORY_LENGTH:]])
         history_text += "\n"
 
     return f"""You are an expert on {subject}.
@@ -583,7 +613,7 @@ async def health_deep():
             results["status"] = "degraded"
 
     try:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         await asyncio.wait_for(
             loop.run_in_executor(executor,
                 lambda: ollama.embeddings(model=EMBEDDING_MODEL, prompt="health")),
@@ -628,7 +658,7 @@ async def chat(request: ChatRequest, req: Request):
     universe = request.universe or "all"
     log.info(f"[{request_id}] Chat [{universe}]: {question[:80]}")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     try:
         chunks, sources = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
@@ -672,7 +702,7 @@ async def chat_stream(request: ChatRequest, req: Request):
     universe = request.universe or "all"
     log.info(f"[{request_id}] Stream [{universe}]: {question[:80]}")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     try:
         chunks, sources = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
@@ -686,18 +716,44 @@ async def chat_stream(request: ChatRequest, req: Request):
     unique_sources = list(dict.fromkeys(sources))[:3]
 
     async def generate():
+        q = asyncio.Queue()
+
+        def _stream():
+            try:
+                stream = _generate_stream(prompt)
+                for chunk in stream:
+                    token = chunk.choices[0].delta.content or ""
+                    done  = chunk.choices[0].finish_reason is not None
+                    if token:
+                        loop.call_soon_threadsafe(q.put_nowait, ('token', token))
+                    if done:
+                        loop.call_soon_threadsafe(q.put_nowait, ('done', None))
+                        break
+            except Exception as e:
+                loop.call_soon_threadsafe(q.put_nowait, ('error', str(e)))
+            finally:
+                loop.call_soon_threadsafe(q.put_nowait, None)
+
+        loop.run_in_executor(executor, _stream)
+        yield f"data: {json.dumps({'type': 'sources', 'sources': unique_sources})}\n\n"
+
         try:
-            yield f"data: {json.dumps({'type': 'sources', 'sources': unique_sources})}\n\n"
-            stream = await loop.run_in_executor(executor, lambda: _generate_stream(prompt))
-            for chunk in stream:
-                token = chunk.choices[0].delta.content or ""
-                done  = chunk.choices[0].finish_reason is not None
-                if token:
-                    yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
-                if done:
+            while True:
+                item = await asyncio.wait_for(q.get(), timeout=REQUEST_TIMEOUT)
+                if item is None:
+                    break
+                kind, value = item
+                if kind == 'token':
+                    yield f"data: {json.dumps({'type': 'token', 'token': value})}\n\n"
+                elif kind == 'done':
                     yield f"data: {json.dumps({'type': 'done'})}\n\n"
                     log.info(f"[{request_id}] Stream complete")
                     break
+                elif kind == 'error':
+                    yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed'})}\n\n"
+                    break
+        except asyncio.TimeoutError:
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Stream timed out'})}\n\n"
         except Exception as e:
             log.error(f"[{request_id}] Stream error: {e}")
             yield f"data: {json.dumps({'type': 'error', 'message': 'Stream failed'})}\n\n"
@@ -721,7 +777,7 @@ async def agent_chat(request: AgentRequest, req: Request):
     universe   = request.universe or "all"
     log.info(f"[{request_id}] Agent [{universe}]: {request.question[:80]}")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     try:
         final_answer = None
 
@@ -774,11 +830,10 @@ async def agent_stream(request: AgentRequest, req: Request):
     universe   = request.universe or "all"
     log.info(f"[{request_id}] Agent stream [{universe}]: {request.question[:80]}")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
 
     async def generate():
-        import queue
-        q = queue.Queue()
+        q = asyncio.Queue()
 
         def _run():
             history     = [{"role": m.role, "content": m.content} for m in request.history]
@@ -788,24 +843,20 @@ async def agent_stream(request: AgentRequest, req: Request):
                                   universe=universe,
                                   retrieve_fn=retrieve_fn,
                                   lookup_fn=lookup_fn):
-                q.put(step)
-            q.put(None)
+                loop.call_soon_threadsafe(q.put_nowait, step)
+            loop.call_soon_threadsafe(q.put_nowait, None)
 
         loop.run_in_executor(executor, _run)
 
-        while True:
-            try:
-                step = await asyncio.wait_for(
-                    loop.run_in_executor(executor, q.get),
-                    timeout=AGENT_TIMEOUT
-                )
-            except asyncio.TimeoutError:
-                yield f"data: {json.dumps({'type': 'error', 'content': 'Timed out'})}\n\n"
-                return
-
-            if step is None:
-                break
-            yield f"data: {json.dumps(step)}\n\n"
+        try:
+            while True:
+                step = await asyncio.wait_for(q.get(), timeout=AGENT_TIMEOUT)
+                if step is None:
+                    break
+                yield f"data: {json.dumps(step)}\n\n"
+        except asyncio.TimeoutError:
+            yield f"data: {json.dumps({'type': 'error', 'content': 'Timed out'})}\n\n"
+            return
 
         log.info(f"[{request_id}] Agent stream complete")
 
@@ -815,15 +866,3 @@ async def agent_stream(request: AgentRequest, req: Request):
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
                  "X-Request-ID": request_id}
     )
-
-# ── Debug ─────────────────────────────────────────────────────────────────────
-
-@app.post("/debug/retrieve")
-async def debug_retrieve(request: ChatRequest):
-    universe = request.universe or "all"
-    loop     = asyncio.get_event_loop()
-    chunks, sources = await loop.run_in_executor(
-        executor, lambda: _retrieve(request.question, universe)
-    )
-    return {"question": request.question, "universe": universe,
-            "chunks": chunks, "sources": sources}

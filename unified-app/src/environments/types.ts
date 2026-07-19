@@ -1,0 +1,21 @@
+export type AppId = 'darkarchive' | 'otakuai';
+
+export interface Universe {
+  key       : string;
+  label     : string;
+  emoji     : string;
+  chips     : string[];
+  agentChips: string[];
+}
+
+export interface Persona {
+  appId          : AppId;
+  titleParts     : { pre: string; sep: string; main: string; badge: string };
+  accentColor    : string;
+  accentDim      : string;
+  welcomeMessage : string;
+  hasUniverses   : boolean;
+  defaultUniverse: string | null;
+  universes      : Universe[];
+  avatarFallback : string;
+}
