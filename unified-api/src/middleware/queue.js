@@ -1,5 +1,3 @@
-// Request queue — prevents overwhelming Ollama on CPU
-
 class RequestQueue {
   constructor(maxConcurrent, timeoutMs) {
     this.maxConcurrent = maxConcurrent;
@@ -13,33 +11,22 @@ class RequestQueue {
   async add(fn) {
     return new Promise((resolve, reject) => {
       const task = { fn, resolve, reject, enqueued: Date.now() };
-      if (this.active < this.maxConcurrent) {
-        this._run(task);
-      } else {
-        console.log(`[Queue] Queued — active: ${this.active} | waiting: ${this.queue.length}`);
-        this.queue.push(task);
-      }
+      this.active < this.maxConcurrent ? this._run(task) : this.queue.push(task);
     });
   }
 
   async _run(task) {
     this.active++;
-    const waited = Date.now() - task.enqueued;
-
-    if (waited > this.timeoutMs) {
-      this.active--;
-      this.rejected++;
+    if (Date.now() - task.enqueued > this.timeoutMs) {
+      this.active--; this.rejected++;
       task.reject(new Error('Request timed out in queue'));
       this._next();
       return;
     }
-
     try {
       const result = await Promise.race([
         task.fn(),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Request timed out')), this.timeoutMs)
-        )
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Request timed out')), this.timeoutMs)),
       ]);
       this.processed++;
       task.resolve(result);
@@ -52,45 +39,33 @@ class RequestQueue {
   }
 
   _next() {
-    if (this.queue.length > 0 && this.active < this.maxConcurrent) {
-      this._run(this.queue.shift());
-    }
+    if (this.queue.length > 0 && this.active < this.maxConcurrent) this._run(this.queue.shift());
   }
 
   stats() {
-    return {
-      active       : this.active,
-      waiting      : this.queue.length,
-      maxConcurrent: this.maxConcurrent,
-      processed    : this.processed,
-      rejected     : this.rejected,
-    };
+    return { active: this.active, waiting: this.queue.length, maxConcurrent: this.maxConcurrent, processed: this.processed, rejected: this.rejected };
   }
 }
 
-const queue = new RequestQueue(
-  parseInt(process.env.MAX_CONCURRENT_REQUESTS) || 2,
-  parseInt(process.env.QUEUE_TIMEOUT_MS)        || 120000
-);
+function createQueue(cfg) {
+  const q = new RequestQueue(cfg.queueMax, cfg.queueTimeout);
 
-// Auto-releases the queue slot when the HTTP response finishes
-const queueMiddleware = async (req, res, next) => {
-  try {
-    await queue.add(() => new Promise((resolve) => {
-      res.on('finish', resolve);
-      res.on('close',  resolve);
-      next();
-    }));
-  } catch (err) {
-    if (err.message.includes('timed out')) {
-      return res.status(503).json({
-        error  : 'Service busy',
-        message: 'Too many requests — please try again shortly',
-        waiting: queue.stats().waiting,
-      });
+  const middleware = async (req, res, next) => {
+    try {
+      await q.add(() => new Promise(resolve => {
+        res.on('finish', resolve);
+        res.on('close',  resolve);
+        next();
+      }));
+    } catch (err) {
+      if (err.message.includes('timed out')) {
+        return res.status(503).json({ error: 'Service busy', message: 'Too many requests — please try again shortly', waiting: q.stats().waiting });
+      }
+      next(err);
     }
-    next(err);
-  }
-};
+  };
 
-module.exports = { queue, queueMiddleware };
+  return { middleware, stats: () => q.stats() };
+}
+
+module.exports = { createQueue };

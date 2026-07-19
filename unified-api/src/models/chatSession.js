@@ -13,7 +13,6 @@ const chatSessionSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now },
 });
 
-// One session per (user, universe) — universe is null for darkarchive
 chatSessionSchema.index({ userId: 1, universe: 1 }, { unique: true });
 
 chatSessionSchema.statics.append = async function(userId, question, answer, universe = null) {
@@ -38,4 +37,6 @@ chatSessionSchema.statics.transferGuest = async function(guestId, userId) {
   await this.updateMany({ userId: guestId }, { $set: { userId } });
 };
 
-module.exports = mongoose.model('ChatSession', chatSessionSchema);
+module.exports = function register(conn) {
+  return conn.models.ChatSession || conn.model('ChatSession', chatSessionSchema);
+};

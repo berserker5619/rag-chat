@@ -1,22 +1,28 @@
 require('dotenv').config();
 const http           = require('http');
-const app            = require('./app');
+const { app, corsOptions } = require('./app');
 const { initSocket } = require('./socket');
 const authSession    = require('./middleware/authSession');
-const mongoose       = require('mongoose');
-const { config }     = require('./config');
+const { connectAll } = require('./config/db');
+const { configs }    = require('./config');
 
-const PORT       = process.env.PORT           || 3001;
-const MONGO_BASE = process.env.MONGO_URI_BASE || 'mongodb://localhost:27017';
-const MONGO_URI  = process.env.MONGO_URI      || `${MONGO_BASE}/${config.dbName}`;
+const PORT = process.env.PORT || 3001;
 
-mongoose.connect(MONGO_URI)
-  .then(() => console.log(`[MongoDB] Connected -> ${config.dbName}`))
-  .catch(err => console.error('[MongoDB] Connection failed:', err.message));
+async function start() {
+  await connectAll(configs);
 
-const server = http.createServer(app);
-initSocket(server, authSession);
+  const server = http.createServer(app);
+  initSocket(server, authSession, corsOptions);
 
-server.listen(PORT, () => {
-  console.log(`[Unified API] Listening on port ${PORT}`);
+  server.listen(PORT, () => {
+    console.log(`[Unified API] Listening on :${PORT}`);
+    for (const [appId, cfg] of Object.entries(configs)) {
+      console.log(`  /${appId}  db=${cfg.dbName}  rag=${cfg.ragUrl}`);
+    }
+  });
+}
+
+start().catch(err => {
+  console.error('[Startup] Fatal:', err.message);
+  process.exit(1);
 });

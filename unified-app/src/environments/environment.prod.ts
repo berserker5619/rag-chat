@@ -2,7 +2,8 @@ import type { Persona } from './types';
 
 export const environment = {
   production : true,
-  apiUrl     : 'https://precisely-nearby-foal.ngrok-free.app',
+  apiUrl     : 'https://precisely-nearby-foal.ngrok-free.app/darkarchive',
+  socketPath : '/darkarchive/socket.io',
   persona    : {
     appId      : 'darkarchive' as const,
     titleParts : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },

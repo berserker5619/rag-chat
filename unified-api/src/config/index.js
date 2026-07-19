@@ -1,11 +1,3 @@
-const APP_ID = process.env.APP_ID || 'darkarchive';
-
-if (!['darkarchive', 'otakuai'].includes(APP_ID)) {
-  console.error(`[Config] Unknown APP_ID: "${APP_ID}". Valid values: darkarchive, otakuai`);
-  process.exit(1);
-}
-
-// Shared features — both personas get cache, queue, and the same rate limit
 const shared = {
   hasCache     : true,
   hasQueue     : true,
@@ -16,24 +8,19 @@ const shared = {
   queueTimeout : parseInt(process.env.QUEUE_TIMEOUT_MS)        || 120000,
 };
 
-// Only db, RAG endpoint, and universe dimension differ
 const configs = {
   darkarchive: {
     ...shared,
-    dbName      : process.env.MONGO_DB        || 'foundation',
-    ragUrl      : process.env.RAG_SERVICE_URL || 'http://localhost:8001',
+    dbName      : process.env.DARKARCHIVE_MONGO_DB || 'foundation',
+    ragUrl      : process.env.DARKARCHIVE_RAG_URL  || 'http://localhost:8001',
     hasUniverses: false,
   },
   otakuai: {
     ...shared,
-    dbName      : process.env.MONGO_DB        || 'otakuai',
-    ragUrl      : process.env.RAG_SERVICE_URL || 'http://localhost:8000',
+    dbName      : process.env.OTAKUAI_MONGO_DB || 'otakuai',
+    ragUrl      : process.env.OTAKUAI_RAG_URL   || 'http://localhost:8000',
     hasUniverses: true,
   },
 };
 
-const config = configs[APP_ID];
-
-console.log(`[Config] APP_ID=${APP_ID} | db=${config.dbName} | rag=${config.ragUrl}`);
-
-module.exports = { APP_ID, config };
+module.exports = { configs };

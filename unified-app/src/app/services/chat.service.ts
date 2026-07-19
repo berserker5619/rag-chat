@@ -109,7 +109,9 @@ export class ChatService {
   // ── Socket ────────────────────────────────────────────────────────────────
 
   private initSocket(): void {
-    this.socket = io(this.apiUrl, {
+    const origin = new URL(this.apiUrl).origin;
+    this.socket = io(origin, {
+      path               : environment.socketPath || '/socket.io',
       auth               : { deviceId: this.deviceId },
       extraHeaders       : { 'ngrok-skip-browser-warning': 'true' },
       transports         : ['websocket'],

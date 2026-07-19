@@ -20,4 +20,6 @@ userSchema.statics.hashPassword = function(plain) {
   return bcrypt.hash(plain, 12);
 };
 
-module.exports = mongoose.model('User', userSchema);
+module.exports = function register(conn) {
+  return conn.models.User || conn.model('User', userSchema);
+};

@@ -1,9 +1,9 @@
 const session    = require('express-session');
 const MongoStore = require('connect-mongo');
-const { config } = require('../config');
 
-const MONGO_BASE     = process.env.MONGO_URI_BASE || 'mongodb://localhost:27017';
-const SESSION_SECRET = process.env.SESSION_SECRET || 'unified-dev-secret-change-me';
+const MONGO_BASE     = process.env.MONGO_URI_BASE  || 'mongodb://localhost:27017';
+const SESSION_DB     = process.env.SESSION_DB       || 'unified_sessions';
+const SESSION_SECRET = process.env.SESSION_SECRET   || 'unified-dev-secret-change-me';
 const isProd         = process.env.NODE_ENV === 'production';
 
 const authSession = session({
@@ -11,7 +11,7 @@ const authSession = session({
   resave           : false,
   saveUninitialized: false,
   store            : MongoStore.create({
-    mongoUrl      : `${MONGO_BASE}/${config.dbName}`,
+    mongoUrl      : `${MONGO_BASE}/${SESSION_DB}`,
     collectionName: 'sessions',
     ttl           : 7 * 24 * 60 * 60,
     autoRemove    : 'native',

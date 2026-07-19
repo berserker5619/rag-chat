@@ -1,57 +1,56 @@
-const axios        = require('axios');
-const { config }   = require('../config');
+const axios = require('axios');
 
-const ragClient = axios.create({
-  baseURL : config.ragUrl,
-  timeout : 120000,
-  headers : { 'Content-Type': 'application/json' },
-});
+const clients = {};
 
-ragClient.interceptors.request.use(config => {
-  config.metadata = { startTime: Date.now() };
-  return config;
-});
+function getClient(ragUrl) {
+  if (clients[ragUrl]) return clients[ragUrl];
 
-ragClient.interceptors.response.use(
-  response => {
-    const duration = Date.now() - response.config.metadata.startTime;
-    console.log(`[RAG] ${response.config.method.toUpperCase()} ${response.config.url} → ${response.status} (${duration}ms)`);
-    return response;
+  const client = axios.create({
+    baseURL: ragUrl,
+    timeout: 120000,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  client.interceptors.request.use(cfg => { cfg.metadata = { startTime: Date.now() }; return cfg; });
+  client.interceptors.response.use(
+    res => {
+      console.log(`[RAG] ${res.config.method.toUpperCase()} ${res.config.url} → ${res.status} (${Date.now() - res.config.metadata.startTime}ms)`);
+      return res;
+    },
+    err => {
+      console.error(`[RAG] Error ${err.config?.url} → ${err.response?.status || 'NO_RESPONSE'}`);
+      return Promise.reject(err);
+    }
+  );
+
+  clients[ragUrl] = client;
+  return client;
+}
+
+const trim = hist => hist.map(m => ({ role: m.role, content: m.content.slice(0, 9000) }));
+const withUniverse = (body, u) => u ? { ...body, universe: u } : body;
+
+module.exports = {
+  health    : (ragUrl)                    => getClient(ragUrl).get('/health').then(r => r.data),
+  healthDeep: (ragUrl)                    => getClient(ragUrl).get('/health/deep').then(r => r.data),
+  stats     : (ragUrl)                    => getClient(ragUrl).get('/stats').then(r => r.data),
+  chat      : (ragUrl, q, hist, u = null) => getClient(ragUrl).post('/chat', withUniverse({ question: q, history: trim(hist) }, u)).then(r => r.data),
+
+  chatStream: async (ragUrl, q, hist = [], u = null) => {
+    const res = await getClient(ragUrl).post(
+      '/chat/stream',
+      withUniverse({ question: q, history: trim(hist) }, u),
+      { responseType: 'stream', timeout: 120000 }
+    );
+    return res.data;
   },
-  error => {
-    console.error(`[RAG] Error ${error.config?.url} → ${error.response?.status || 'NO_RESPONSE'}`);
-    return Promise.reject(error);
-  }
-);
 
-const trimHistory = (history) =>
-  history.map(m => ({ role: m.role, content: m.content.slice(0, 9000) }));
-
-const withUniverse = (body, universe) =>
-  universe ? { ...body, universe } : body;
-
-const health     = async ()                          => (await ragClient.get('/health')).data;
-const healthDeep = async ()                          => (await ragClient.get('/health/deep')).data;
-const stats      = async ()                          => (await ragClient.get('/stats')).data;
-const chat       = async (q, history, universe=null) =>
-  (await ragClient.post('/chat', withUniverse({ question: q, history: trimHistory(history) }, universe))).data;
-
-const chatStream = async (question, history = [], universe = null) => {
-  const response = await ragClient.post(
-    '/chat/stream',
-    withUniverse({ question, history: trimHistory(history) }, universe),
-    { responseType: 'stream', timeout: 120000 }
-  );
-  return response.data;
+  agentStream: async (ragUrl, q, hist = [], u = null) => {
+    const res = await getClient(ragUrl).post(
+      '/agent/stream',
+      withUniverse({ question: q, history: trim(hist) }, u),
+      { responseType: 'stream', timeout: 600000 }
+    );
+    return res.data;
+  },
 };
-
-const agentStream = async (question, history = [], universe = null) => {
-  const response = await ragClient.post(
-    '/agent/stream',
-    withUniverse({ question, history: trimHistory(history) }, universe),
-    { responseType: 'stream', timeout: 600000 }
-  );
-  return response.data;
-};
-
-module.exports = { health, healthDeep, stats, chat, chatStream, agentStream };

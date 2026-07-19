@@ -3,7 +3,8 @@ import type { AppId, Persona } from './types';
 
 export const environment = {
   production: false,
-  apiUrl    : 'http://localhost:3001',
+  apiUrl    : 'http://localhost:3001/darkarchive',
+  socketPath: '/darkarchive/socket.io',
   persona   : {
     appId      : 'darkarchive' as AppId,
     titleParts : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
