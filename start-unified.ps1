@@ -1,63 +1,107 @@
-# start-unified.ps1 -- Start unified API + correct RAG + Angular app
+# start-unified.ps1 -- Start unified API + RAG + Angular app
 # Usage:
 #   .\start-unified.ps1 -App darkarchive    (default)
 #   .\start-unified.ps1 -App otakuai
+#   .\start-unified.ps1 -App both           (run both personas simultaneously)
 
 param(
-  [ValidateSet('darkarchive','otakuai')]
+  [ValidateSet('darkarchive','otakuai','both')]
   [string]$App = 'darkarchive'
 )
 
 $root = $PSScriptRoot
 
-$cfg = @{
-  darkarchive = @{ ragDir = 'foundation-rag'; ragPort = 8001; accentColor = 'DarkRed'; label = 'DARK ARCHIVE'; appConfig = '';                    appSecret = 'void-dark-archive-app-2026';          sessionSecret = 'void-dark-archive-secret-2026' }
-  otakuai     = @{ ragDir = 'onepiece-rag';   ragPort = 8000; accentColor = 'Cyan';    label = 'OtakuAI';      appConfig = '--configuration=otakuai'; appSecret = 'otakuai_super_secret_change_me_please'; sessionSecret = 'otakuai_session_secret_change_me' }
-}[$App]
+$personas = @{
+  darkarchive = @{
+    ragDir        = 'foundation-rag'
+    ragPort       = 8001
+    apiPort       = 3001
+    appPort       = 8100
+    appConfig     = ''
+    accentColor   = 'DarkRed'
+    label         = 'DARK ARCHIVE'
+    appSecret     = 'void-dark-archive-app-2026'
+    sessionSecret = 'void-dark-archive-secret-2026'
+  }
+  otakuai = @{
+    ragDir        = 'onepiece-rag'
+    ragPort       = 8000
+    apiPort       = 3002
+    appPort       = 8101
+    appConfig     = '--configuration=otakuai'
+    accentColor   = 'Cyan'
+    label         = 'OtakuAI'
+    appSecret     = 'otakuai_super_secret_change_me_please'
+    sessionSecret = 'otakuai_session_secret_change_me'
+  }
+}
 
-$ragDir   = Join-Path $root $cfg.ragDir
-$apiDir   = Join-Path $root 'unified-api'
-$appDir   = Join-Path $root 'unified-app'
-$ragPort  = $cfg.ragPort
-$accent   = $cfg.accentColor
-$label    = $cfg.label
+function Start-Persona {
+  param([string]$Name, [hashtable]$Cfg)
 
-Write-Host ""
-Write-Host "  [$label] -- Unified Stack" -ForegroundColor $accent
-Write-Host "  App: $App  RAG port: $ragPort  API port: 3001" -ForegroundColor Gray
-Write-Host ""
+  $ragDir  = Join-Path $root $Cfg.ragDir
+  $apiDir  = Join-Path $root 'unified-api'
+  $appDir  = Join-Path $root 'unified-app'
+  $accent  = $Cfg.accentColor
+  $label   = $Cfg.label
 
-# 1. RAG (FastAPI / uvicorn)
-Write-Host "[1/3] Starting RAG server ($ragDir)..." -ForegroundColor $accent
-$ragCmd = "Set-Location '$ragDir'; python -m uvicorn server:app --host 0.0.0.0 --port $ragPort"
-$ragProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $ragCmd -PassThru
-Write-Host "      RAG  PID $($ragProc.Id)  -> http://localhost:$ragPort" -ForegroundColor Gray
+  Write-Host ""
+  Write-Host "  [$label]" -ForegroundColor $accent
+  Write-Host "  RAG :$($Cfg.ragPort)  API :$($Cfg.apiPort)  App :$($Cfg.appPort)" -ForegroundColor Gray
 
-Start-Sleep -Seconds 5
+  # RAG
+  $ragCmd = "Set-Location '$ragDir'; python -m uvicorn server:app --host 0.0.0.0 --port $($Cfg.ragPort)"
+  $ragProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $ragCmd -PassThru
+  Write-Host "  RAG  PID $($ragProc.Id)  -> http://localhost:$($Cfg.ragPort)" -ForegroundColor Gray
 
-# 2. Express BFF (unified-api)
-Write-Host "[2/3] Starting unified-api (APP_ID=$App)..." -ForegroundColor $accent
-$apiSecret  = $cfg.appSecret
-$sesSecret  = $cfg.sessionSecret
-$apiCmd = "`$env:APP_ID = '$App'; `$env:APP_SECRET = '$apiSecret'; `$env:SESSION_SECRET = '$sesSecret'; Set-Location '$apiDir'; node src/server.js"
-$apiProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $apiCmd -PassThru
-Write-Host "      API  PID $($apiProc.Id)  -> http://localhost:3001" -ForegroundColor Gray
+  Start-Sleep -Seconds 5
 
-Start-Sleep -Seconds 3
+  # API
+  $apiCmd = "`$env:APP_ID = '$Name'; `$env:APP_SECRET = '$($Cfg.appSecret)'; `$env:SESSION_SECRET = '$($Cfg.sessionSecret)'; `$env:PORT = '$($Cfg.apiPort)'; Set-Location '$apiDir'; node src/server.js"
+  $apiProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $apiCmd -PassThru
+  Write-Host "  API  PID $($apiProc.Id)  -> http://localhost:$($Cfg.apiPort)" -ForegroundColor Gray
 
-# 3. Ionic Angular (unified-app)
-Write-Host "[3/3] Starting unified-app ($App configuration)..." -ForegroundColor $accent
-$serveArgs = "ionic serve --port 8100"
-if ($cfg.appConfig) { $serveArgs += " $($cfg.appConfig)" }
-$appCmd = "Set-Location '$appDir'; npx $serveArgs"
-$appProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $appCmd -PassThru
-Write-Host "      App  PID $($appProc.Id)  -> http://localhost:8100" -ForegroundColor Gray
+  Start-Sleep -Seconds 2
 
-Write-Host ""
-Write-Host "  [$label] ALL SERVICES STARTED" -ForegroundColor $accent
-Write-Host "  RAG  -> http://localhost:$ragPort/health" -ForegroundColor White
-Write-Host "  API  -> http://localhost:3001/health" -ForegroundColor White
-Write-Host "  App  -> http://localhost:8100" -ForegroundColor White
-Write-Host ""
+  # Angular
+  $serveArgs = "ionic serve --port $($Cfg.appPort)"
+  if ($Cfg.appConfig) { $serveArgs += " $($Cfg.appConfig)" }
+  $appCmd = "Set-Location '$appDir'; npx $serveArgs"
+  $appProc = Start-Process powershell -ArgumentList '-NoExit', '-Command', $appCmd -PassThru
+  Write-Host "  App  PID $($appProc.Id)  -> http://localhost:$($Cfg.appPort)" -ForegroundColor Gray
+}
+
+# ── Launch ────────────────────────────────────────────────────────────────────
+
+if ($App -eq 'both') {
+  Write-Host ""
+  Write-Host "  Starting BOTH personas..." -ForegroundColor Yellow
+
+  Start-Persona -Name 'darkarchive' -Cfg $personas.darkarchive
+  Start-Persona -Name 'otakuai'     -Cfg $personas.otakuai
+
+  Write-Host ""
+  Write-Host "  ALL SERVICES STARTED" -ForegroundColor Yellow
+  Write-Host ""
+  Write-Host "  DARK ARCHIVE  RAG -> http://localhost:8001/health" -ForegroundColor DarkRed
+  Write-Host "  DARK ARCHIVE  API -> http://localhost:3001/health" -ForegroundColor DarkRed
+  Write-Host "  DARK ARCHIVE  App -> http://localhost:8100"        -ForegroundColor DarkRed
+  Write-Host ""
+  Write-Host "  OtakuAI       RAG -> http://localhost:8000/health" -ForegroundColor Cyan
+  Write-Host "  OtakuAI       API -> http://localhost:3002/health" -ForegroundColor Cyan
+  Write-Host "  OtakuAI       App -> http://localhost:8101"        -ForegroundColor Cyan
+  Write-Host ""
+} else {
+  $cfg = $personas[$App]
+  Start-Persona -Name $App -Cfg $cfg
+
+  Write-Host ""
+  Write-Host "  [$($cfg.label)] ALL SERVICES STARTED" -ForegroundColor $cfg.accentColor
+  Write-Host "  RAG -> http://localhost:$($cfg.ragPort)/health" -ForegroundColor White
+  Write-Host "  API -> http://localhost:$($cfg.apiPort)/health" -ForegroundColor White
+  Write-Host "  App -> http://localhost:$($cfg.appPort)"        -ForegroundColor White
+  Write-Host ""
+}
+
 Write-Host "  Each service runs in its own window. Close windows to stop." -ForegroundColor DarkGray
 Write-Host ""

@@ -2,8 +2,7 @@ import type { AppId, Persona } from './types';
 
 export const environment = {
   production: false,
-  apiUrl    : 'http://localhost:3001',
-  appSecret : 'otakuai_super_secret_change_me_please',
+  apiUrl    : 'http://localhost:3002',
   persona   : {
     appId      : 'otakuai' as AppId,
     titleParts : { pre: 'OTAKU', sep: '///', main: 'AI', badge: '' },

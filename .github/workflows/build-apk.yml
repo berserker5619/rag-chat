@@ -4,18 +4,21 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      persona:
-        description: 'Persona to build (otakuai or darkarchive)'
-        required: false
-        default: 'otakuai'
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
 
+    strategy:
+      matrix:
+        persona: [otakuai, darkarchive]
+      fail-fast: false
+
     env:
-      PERSONA: ${{ github.event.inputs.persona || 'otakuai' }}
+      KEYSTORE_BASE64  : ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_PASSWORD     : ${{ secrets.ANDROID_KEY_PASSWORD }}
+      KEY_ALIAS        : ${{ secrets.ANDROID_KEY_ALIAS }}
 
     steps:
       - name: Checkout
@@ -33,8 +36,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('unified-app/android/**/*.gradle*', 'unified-app/android/**/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-gradle-
+          key: ${{ runner.os }}-gradle-${{ matrix.persona }}-${{ hashFiles('unified-app/android/**/*.gradle*', 'unified-app/android/**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-${{ matrix.persona }}-
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -50,15 +53,15 @@ jobs:
       - name: Angular production build
         working-directory: unified-app
         run: |
-          if [ "$PERSONA" = "otakuai" ]; then
-            npm run build -- --configuration=production,otakuai
+          if [ "${{ matrix.persona }}" = "otakuai" ]; then
+            npm run build -- --configuration=production-otakuai
           else
             npm run build -- --configuration=production
           fi
 
       - name: Add Android platform
         working-directory: unified-app
-        run: npx cap add android
+        run: npx cap add android || true
 
       - name: Capacitor sync android
         working-directory: unified-app
@@ -76,17 +79,24 @@ jobs:
         working-directory: unified-app/android
         run: ./gradlew assembleRelease
 
-      - name: Generate signing key
+      - name: Setup signing keystore
         run: |
-          keytool -genkeypair \
-            -keystore unified-app/android/app/app.jks \
-            -alias app \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 1 \
-            -storepass build123 \
-            -keypass build123 \
-            -dname "CN=${{ env.PERSONA }} Build ${{ github.run_number }}, OU=CI, O=Build, C=US"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > unified-app/android/app/app.jks
+            echo "SIGN_ALIAS=$KEY_ALIAS"            >> $GITHUB_ENV
+            echo "SIGN_STOREPASS=$KEYSTORE_PASSWORD" >> $GITHUB_ENV
+            echo "SIGN_KEYPASS=$KEY_PASSWORD"        >> $GITHUB_ENV
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — using ephemeral keystore (OTA updates will break)"
+            keytool -genkeypair \
+              -keystore unified-app/android/app/app.jks \
+              -alias app -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass build123 -keypass build123 \
+              -dname "CN=${{ matrix.persona }}, OU=CI, O=Build, C=US"
+            echo "SIGN_ALIAS=app"        >> $GITHUB_ENV
+            echo "SIGN_STOREPASS=build123" >> $GITHUB_ENV
+            echo "SIGN_KEYPASS=build123"   >> $GITHUB_ENV
+          fi
 
       - name: Sign APK
         run: |
@@ -94,15 +104,15 @@ jobs:
           BUILD_TOOLS=$(ls $ANDROID_SDK_ROOT/build-tools | sort -V | tail -1)
           $ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/apksigner sign \
             --ks unified-app/android/app/app.jks \
-            --ks-key-alias app \
-            --ks-pass pass:build123 \
-            --key-pass pass:build123 \
-            --out unified-app/android/app/release/${{ env.PERSONA }}-debug.apk \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --ks-pass "pass:$SIGN_STOREPASS" \
+            --key-pass "pass:$SIGN_KEYPASS" \
+            --out unified-app/android/app/release/${{ matrix.persona }}-debug.apk \
             unified-app/android/app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.PERSONA }}-debug-${{ github.run_number }}
-          path: unified-app/android/app/release/${{ env.PERSONA }}-debug.apk
+          name: ${{ matrix.persona }}-debug-${{ github.run_number }}
+          path: unified-app/android/app/release/${{ matrix.persona }}-debug.apk
           retention-days: 30

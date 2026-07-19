@@ -3,7 +3,6 @@ const User        = require('../models/user');
 const ChatSession = require('../models/chatSession');
 const router      = express.Router();
 
-// Helper — flatten all sessions for a user into a chronological message array
 async function userHistory(userId, limit = 100) {
   const sessions = await ChatSession.find({ userId });
   return sessions
@@ -12,7 +11,6 @@ async function userHistory(userId, limit = 100) {
     .slice(-limit);
 }
 
-// Helper — shape a User doc into the AuthUser DTO the frontend expects
 function toAuthUser(user) {
   return {
     id              : user._id.toString(),
@@ -23,7 +21,7 @@ function toAuthUser(user) {
   };
 }
 
-// ── POST /auth/register ────────────────────────────────────────────────────────
+// ── POST /auth/register ───────────────────────────────────────────────────────
 router.post('/register', async (req, res) => {
   const { username, email, password } = req.body;
   if (!username || !email || !password)
@@ -33,16 +31,20 @@ router.post('/register', async (req, res) => {
 
   try {
     const passwordHash = await User.hashPassword(password);
-    const user = await User.create({ username, email, passwordHash });
-    req.session.userId = user._id.toString();
-    res.status(201).json({ user: toAuthUser(user) });
+    const user         = await User.create({ username, email, passwordHash });
+
+    req.session.regenerate((err) => {
+      if (err) return res.status(500).json({ error: 'Session error' });
+      req.session.userId = user._id.toString();
+      res.status(201).json({ user: toAuthUser(user) });
+    });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Username or email already taken' });
     res.status(500).json({ error: 'Registration failed' });
   }
 });
 
-// ── POST /auth/login ───────────────────────────────────────────────────────────
+// ── POST /auth/login ──────────────────────────────────────────────────────────
 router.post('/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'email and password required' });
@@ -54,37 +56,44 @@ router.post('/login', async (req, res) => {
 
     user.lastLoginAt = new Date();
     await user.save();
-    req.session.userId = user._id.toString();
 
-    const history = await userHistory(user._id.toString(), 50);
-    res.json({ user: toAuthUser(user), history });
+    req.session.regenerate(async (err) => {
+      if (err) return res.status(500).json({ error: 'Session error' });
+      req.session.userId = user._id.toString();
+      try {
+        const history = await userHistory(user._id.toString(), 50);
+        res.json({ user: toAuthUser(user), history });
+      } catch {
+        res.json({ user: toAuthUser(user), history: [] });
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: 'Login failed' });
   }
 });
 
-// ── GET /auth/me ───────────────────────────────────────────────────────────────
+// ── GET /auth/me ──────────────────────────────────────────────────────────────
 router.get('/me', async (req, res) => {
   if (!req.session?.userId) return res.status(401).json({ error: 'Not authenticated' });
   try {
     const user = await User.findById(req.session.userId);
     if (!user) return res.status(401).json({ error: 'User not found' });
     res.json({ user: toAuthUser(user) });
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'Session check failed' });
   }
 });
 
-// ── PUT /auth/profile ──────────────────────────────────────────────────────────
+// ── PUT /auth/profile ─────────────────────────────────────────────────────────
 router.put('/profile', async (req, res) => {
   if (!req.session?.userId) return res.status(401).json({ error: 'Not authenticated' });
   const { username, avatarUrl, favoriteUniverse } = req.body;
 
   try {
     const update = {};
-    if (username        ) update.username         = username.trim();
-    if (avatarUrl !== undefined) update.avatarUrl = avatarUrl;
-    if (favoriteUniverse) update.favoriteUniverse = favoriteUniverse;
+    if (username             ) update.username          = username.trim();
+    if (avatarUrl !== undefined) update.avatarUrl       = avatarUrl;
+    if (favoriteUniverse     ) update.favoriteUniverse  = favoriteUniverse;
 
     const user = await User.findByIdAndUpdate(
       req.session.userId,
@@ -99,7 +108,7 @@ router.put('/profile', async (req, res) => {
   }
 });
 
-// ── POST /auth/link-session ────────────────────────────────────────────────────
+// ── POST /auth/link-session ───────────────────────────────────────────────────
 router.post('/link-session', async (req, res) => {
   if (!req.session?.userId) return res.status(401).json({ error: 'Not authenticated' });
   const { deviceId } = req.body;
@@ -108,19 +117,19 @@ router.post('/link-session', async (req, res) => {
   res.json({ ok: true, history });
 });
 
-// ── GET /auth/history ──────────────────────────────────────────────────────────
+// ── GET /auth/history ─────────────────────────────────────────────────────────
 router.get('/history', async (req, res) => {
   const userId = req.session?.userId || req.deviceId;
   if (!userId) return res.status(401).json({ error: 'Not authenticated' });
   try {
     const history = await userHistory(userId, 100);
     res.json({ history });
-  } catch (err) {
+  } catch {
     res.status(500).json({ error: 'Failed to load history' });
   }
 });
 
-// ── POST /auth/logout ──────────────────────────────────────────────────────────
+// ── POST /auth/logout ─────────────────────────────────────────────────────────
 router.post('/logout', (req, res) => {
   req.session?.destroy(() => {});
   res.clearCookie('connect.sid');

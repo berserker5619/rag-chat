@@ -110,7 +110,7 @@ export class ChatService {
 
   private initSocket(): void {
     this.socket = io(this.apiUrl, {
-      auth               : { apiKey: this.deriveApiKey(), deviceId: this.deviceId },
+      auth               : { deviceId: this.deviceId },
       extraHeaders       : { 'ngrok-skip-browser-warning': 'true' },
       transports         : ['websocket'],
       withCredentials    : true,
@@ -129,15 +129,6 @@ export class ChatService {
     if (!this.socket) return;
     this.socket.disconnect();
     this.socket.connect();
-  }
-
-  // djb2 hash — same algorithm as unified-api/socket/index.js
-  private deriveApiKey(): string {
-    const hour = Math.floor(Date.now() / 3_600_000);
-    const raw  = environment.appSecret + ':' + hour;
-    let h = 5381;
-    for (let i = 0; i < raw.length; i++) h = (Math.imul(h, 33) ^ raw.charCodeAt(i)) >>> 0;
-    return h.toString(16).padStart(8, '0').repeat(4);
   }
 
   // ── Device ID ─────────────────────────────────────────────────────────────
@@ -163,7 +154,8 @@ export class ChatService {
   private async restoreGuestHistory(): Promise<void> {
     try {
       const res = await fetch(`${this.apiUrl}/chat/session`, {
-        headers: { 'ngrok-skip-browser-warning': 'true', 'x-device-id': this.deviceId },
+        credentials: 'include',
+        headers    : { 'ngrok-skip-browser-warning': 'true', 'x-device-id': this.deviceId },
       });
       if (!res.ok) return;
       const data = await res.json();

@@ -1,9 +1,12 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'io.ionic.starter',
-  appName: 'foundation-scaffold',
-  webDir: 'www'
+  appId  : 'com.otakuai.app',
+  appName: 'OtakuAI',
+  webDir : 'www',
+  server : {
+    androidScheme: 'https',
+  },
 };
 
 export default config;

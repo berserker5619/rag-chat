@@ -5,18 +5,19 @@ const compression  = require('compression');
 const rateLimit    = require('express-rate-limit');
 const { v4: uuidv4 } = require('uuid');
 
-const { APP_ID, config }              = require('./config');
-const { deriveKey }                   = require('./lib/apiKey');
-const logger                          = require('./middleware/logger');
-const { deviceSessionMiddleware }     = require('./middleware/session');
-const authSession                     = require('./middleware/authSession');
-const { cacheMiddleware }             = require('./middleware/cache');
-const { queueMiddleware }             = require('./middleware/queue');
-const healthRoutes                    = require('./routes/health');
-const chatRoutes                      = require('./routes/chat');
-const authRoutes                      = require('./routes/auth');
+const { APP_ID, config }          = require('./config');
+const logger                       = require('./middleware/logger');
+const { deviceSessionMiddleware }  = require('./middleware/session');
+const authSession                  = require('./middleware/authSession');
+const { cacheMiddleware }          = require('./middleware/cache');
+const { queueMiddleware }          = require('./middleware/queue');
+const healthRoutes                 = require('./routes/health');
+const chatRoutes                   = require('./routes/chat');
+const authRoutes                   = require('./routes/auth');
 
-const app = express();
+const app  = express();
+const isProd = process.env.NODE_ENV === 'production';
+
 app.set('trust proxy', 1);
 
 app.use(helmet({
@@ -30,6 +31,8 @@ const _defaultOrigins = [
   'https://localhost',
   'http://localhost:8100',
   'https://localhost:8100',
+  'http://localhost:8101',
+  'https://localhost:8101',
   'capacitor://localhost',
   'ionic://localhost',
 ];
@@ -41,15 +44,15 @@ app.use(cors({
   origin: (origin, callback) => {
     if (!origin) return callback(null, true);
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    if (origin.endsWith('.ngrok-free.app') || origin.endsWith('.trycloudflare.com')) return callback(null, true);
-    if (process.env.NODE_ENV === 'development') return callback(null, true);
+    if (!isProd && (origin.endsWith('.ngrok-free.app') || origin.endsWith('.trycloudflare.com'))) return callback(null, true);
+    if (!isProd) return callback(null, true);
     callback(new Error(`CORS blocked: ${origin}`));
   },
-  methods          : ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
-  allowedHeaders   : ['Content-Type', 'Authorization', 'x-device-id', 'x-request-id', 'x-api-key', 'ngrok-skip-browser-warning', 'Access-Control-Allow-Origin'],
-  exposedHeaders   : ['x-device-id', 'x-request-id', 'set-cookie'],
-  credentials      : true,
-  preflightContinue: false,
+  methods            : ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
+  allowedHeaders     : ['Content-Type', 'Authorization', 'x-device-id', 'x-request-id', 'ngrok-skip-browser-warning'],
+  exposedHeaders     : ['x-device-id', 'x-request-id', 'set-cookie'],
+  credentials        : true,
+  preflightContinue  : false,
   optionsSuccessStatus: 204,
 }));
 
@@ -60,7 +63,7 @@ app.use(express.json({ limit: '10kb' }));
 app.use((req, res, next) => {
   req.id = uuidv4().substring(0, 8);
   res.setHeader('x-request-id', req.id);
-  res.setHeader('ngrok-skip-browser-warning', 'true');
+  if (!isProd) res.setHeader('ngrok-skip-browser-warning', 'true');
   next();
 });
 
@@ -75,21 +78,11 @@ app.use(rateLimit({
   message        : { error: 'Too many requests', message: 'Rate limit exceeded' },
 }));
 
-const APP_SECRET = process.env.APP_SECRET;
-if (!APP_SECRET) console.warn('[warn] APP_SECRET not set -- /chat is unprotected');
-
-app.use('/chat', (req, res, next) => {
-  if (!APP_SECRET) return next();
-  const incoming = req.headers['x-api-key'];
-  if (incoming === deriveKey(APP_SECRET, 0) || incoming === deriveKey(APP_SECRET, -1)) return next();
-  res.status(401).json({ error: 'Unauthorized' });
-});
-
 app.use(authSession);
 app.use(deviceSessionMiddleware);
 
-if (config.hasCache)  app.use('/chat', cacheMiddleware);
-if (config.hasQueue)  app.use('/chat', queueMiddleware);
+if (config.hasCache) app.use('/chat', cacheMiddleware);
+if (config.hasQueue) app.use('/chat', queueMiddleware);
 
 app.use('/auth/register', rateLimit({ windowMs: 60000, max: 5,  message: { error: 'Too many attempts' } }));
 app.use('/auth/login',    rateLimit({ windowMs: 60000, max: 10, message: { error: 'Too many attempts' } }));
@@ -113,7 +106,7 @@ app.use((err, req, res, next) => {
   }
   res.status(err.status || 500).json({
     error  : 'Internal server error',
-    message: process.env.NODE_ENV === 'development' ? err.message : 'Something went wrong',
+    message: isProd ? 'Something went wrong' : err.message,
   });
 });
 

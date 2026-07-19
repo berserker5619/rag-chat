@@ -70,7 +70,7 @@
               "namedChunks": true
             },
             "otakuai": {
-              "index": "src/index.otakuai.html",
+              "index": { "input": "src/index.otakuai.html", "output": "index.html" },
               "styles": [
                 "src/global.otakuai.scss",
                 "src/theme/variables.otakuai.scss"
@@ -85,6 +85,28 @@
                   "with": "src/app/home/home.page.otakuai.ts"
                 }
               ]
+            },
+            "production-otakuai": {
+              "index": { "input": "src/index.otakuai.html", "output": "index.html" },
+              "styles": [
+                "src/global.otakuai.scss",
+                "src/theme/variables.otakuai.scss"
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.otakuai.prod.ts"
+                },
+                {
+                  "replace": "src/app/home/home.page.ts",
+                  "with": "src/app/home/home.page.otakuai.ts"
+                }
+              ],
+              "budgets": [
+                { "type": "initial", "maximumWarning": "2mb", "maximumError": "5mb" },
+                { "type": "anyComponentStyle", "maximumWarning": "2kb", "maximumError": "4kb" }
+              ],
+              "outputHashing": "all"
             },
             "ci": {
               "progress": false

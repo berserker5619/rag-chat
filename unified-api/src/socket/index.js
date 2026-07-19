@@ -3,17 +3,27 @@ const { v4: uuidv4 } = require('uuid');
 const rag            = require('../services/rag');
 const ChatSession    = require('../models/chatSession');
 const { config }     = require('../config');
-const { deriveKey }  = require('../lib/apiKey');
+
+const isProd = process.env.NODE_ENV === 'production';
+
+const _defaultOrigins = [
+  'http://localhost:8100', 'https://localhost:8100',
+  'http://localhost:8101', 'https://localhost:8101',
+  'capacitor://localhost', 'ionic://localhost',
+];
 
 function initSocket(server, authSession) {
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',').map(o => o.trim()).filter(Boolean)
+    .concat(_defaultOrigins);
+
   const io = new Server(server, {
     cors: {
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        if (origin.endsWith('.ngrok-free.app') || origin.endsWith('.trycloudflare.com')) return callback(null, true);
-        if (process.env.NODE_ENV === 'development') return callback(null, true);
-        const allowed = ['http://localhost:8100', 'https://localhost:8100', 'capacitor://localhost', 'ionic://localhost'];
-        if (allowed.includes(origin)) return callback(null, true);
+        if (allowedOrigins.includes(origin)) return callback(null, true);
+        if (!isProd && (origin.endsWith('.ngrok-free.app') || origin.endsWith('.trycloudflare.com'))) return callback(null, true);
+        if (!isProd) return callback(null, true);
         callback(new Error(`CORS blocked: ${origin}`));
       },
       credentials: true,
@@ -26,23 +36,15 @@ function initSocket(server, authSession) {
     io.use((socket, next) => authSession(socket.request, socket.request.res || {}, next));
   }
 
-  io.use((socket, next) => {
-    const secret = process.env.APP_SECRET;
-    if (!secret) return next();
-    const { apiKey } = socket.handshake.auth;
-    if (apiKey === deriveKey(secret, 0) || apiKey === deriveKey(secret, -1)) return next();
-    next(new Error('Unauthorized'));
-  });
-
   io.on('connection', (socket) => {
     const userId = socket.request.session?.userId || socket.handshake.auth.deviceId || null;
     console.log(`[Socket] Connected: ${socket.id} | ${socket.request.session?.userId ? 'User' : 'Guest'}: ${userId || 'unknown'}`);
 
-    // ── chat ───────────────────────────────────────────────────────────────────
+    // ── chat ──────────────────────────────────────────────────────────────────
     socket.on('chat', async (data = {}) => {
       const requestId = uuidv4().substring(0, 8);
       const trimmed   = data.question?.trim();
-      const universe  = config.hasUniverses ? (data.universe || null) : null;
+      const universe  = resolveUniverse(data.universe);
       if (!trimmed) { socket.emit('stream_error', { message: 'Query required' }); return; }
 
       console.log(`[Socket][${requestId}] Chat${universe ? ` [${universe}]` : ''} | ${trimmed.substring(0, 60)}`);
@@ -83,11 +85,11 @@ function initSocket(server, authSession) {
       }
     });
 
-    // ── agent (deep scan) ───────────────────────────────────────────────────────
+    // ── agent (deep scan) ────────────────────────────────────────────────────
     socket.on('agent', async (data = {}) => {
       const requestId = uuidv4().substring(0, 8);
       const trimmed   = data.question?.trim();
-      const universe  = config.hasUniverses ? (data.universe || null) : null;
+      const universe  = resolveUniverse(data.universe);
       if (!trimmed) { socket.emit('stream_error', { message: 'Query required' }); return; }
 
       console.log(`[Socket][${requestId}] DeepScan${universe ? ` [${universe}]` : ''} | ${trimmed.substring(0, 60)}`);
@@ -132,6 +134,18 @@ function initSocket(server, authSession) {
   });
 
   return io;
+}
+
+// Validate and normalise universe value from untrusted client input
+const VALID_UNIVERSES = new Set(
+  config.hasUniverses
+    ? ['all', 'onepiece', 'naruto', 'bleach', 'aot', 'tokyoghoul', 'deathnote']
+    : []
+);
+
+function resolveUniverse(raw) {
+  if (!config.hasUniverses) return null;
+  return VALID_UNIVERSES.has(raw) ? raw : 'all';
 }
 
 module.exports = { initSocket };

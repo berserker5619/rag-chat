@@ -3,7 +3,6 @@ import type { Persona } from './types';
 export const environment = {
   production : true,
   apiUrl     : 'https://precisely-nearby-foal.ngrok-free.app',
-  appSecret  : 'void-dark-archive-app-2026',
   persona    : {
     appId      : 'darkarchive' as const,
     titleParts : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
@@ -20,5 +19,6 @@ Use DEEP SCAN for multi-step cross-reference queries across the archive.`,
     hasUniverses   : false,
     defaultUniverse: null,
     universes      : [],
+    avatarFallback : 'assets/icon/icon-192.png',
   } as Persona,
 };
