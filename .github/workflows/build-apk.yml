@@ -4,10 +4,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      persona:
+        description: 'Persona to build (otakuai or darkarchive)'
+        required: false
+        default: 'otakuai'
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+
+    env:
+      PERSONA: ${{ github.event.inputs.persona || 'otakuai' }}
 
     steps:
       - name: Checkout
@@ -25,7 +33,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('unified-app/android/**/*.gradle*', 'unified-app/android/**/gradle-wrapper.properties') }}
           restore-keys: ${{ runner.os }}-gradle-
 
       - name: Set up Node.js 22
@@ -33,59 +41,68 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: onepiece-app/package-lock.json
+          cache-dependency-path: unified-app/package-lock.json
 
       - name: Install npm dependencies
-        working-directory: onepiece-app
+        working-directory: unified-app
         run: npm ci --legacy-peer-deps
 
       - name: Angular production build
-        working-directory: onepiece-app
-        run: npm run build -- --configuration production
+        working-directory: unified-app
+        run: |
+          if [ "$PERSONA" = "otakuai" ]; then
+            npm run build -- --configuration=production,otakuai
+          else
+            npm run build -- --configuration=production
+          fi
+
+      - name: Add Android platform
+        working-directory: unified-app
+        run: npx cap add android
 
       - name: Capacitor sync android
-        working-directory: onepiece-app
+        working-directory: unified-app
         run: npx cap sync android
 
       - name: Set Android SDK path
-        working-directory: onepiece-app/android
+        working-directory: unified-app/android
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
 
       - name: Make gradlew executable
-        working-directory: onepiece-app/android
+        working-directory: unified-app/android
         run: chmod +x gradlew
 
       - name: Gradle assembleRelease
-        working-directory: onepiece-app/android
+        working-directory: unified-app/android
         run: ./gradlew assembleRelease
 
       - name: Generate signing key
         run: |
           keytool -genkeypair \
-            -keystore onepiece-app/android/app/onepiece.jks \
-            -alias onepiece \
+            -keystore unified-app/android/app/app.jks \
+            -alias app \
             -keyalg RSA \
             -keysize 2048 \
             -validity 1 \
-            -storepass onepiece123 \
-            -keypass onepiece123 \
-            -dname "CN=OtakuAI Build ${{ github.run_number }}, OU=CI, O=OtakuAI, C=US"
+            -storepass build123 \
+            -keypass build123 \
+            -dname "CN=${{ env.PERSONA }} Build ${{ github.run_number }}, OU=CI, O=Build, C=US"
 
       - name: Sign APK
         run: |
-          mkdir -p onepiece-app/android/app/release
+          mkdir -p unified-app/android/app/release
           BUILD_TOOLS=$(ls $ANDROID_SDK_ROOT/build-tools | sort -V | tail -1)
           $ANDROID_SDK_ROOT/build-tools/$BUILD_TOOLS/apksigner sign \
-            --ks onepiece-app/android/app/onepiece.jks \
-            --ks-key-alias onepiece \
-            --ks-pass pass:onepiece123 \
-            --key-pass pass:onepiece123 \
-            --out onepiece-app/android/app/release/otakuai-debug.apk \
-            onepiece-app/android/app/build/outputs/apk/release/app-release-unsigned.apk
+            --ks unified-app/android/app/app.jks \
+            --ks-key-alias app \
+            --ks-pass pass:build123 \
+            --key-pass pass:build123 \
+            --out unified-app/android/app/release/${{ env.PERSONA }}-debug.apk \
+            unified-app/android/app/build/outputs/apk/release/app-release-unsigned.apk
 
       - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: otakuai-debug-${{ github.run_number }}
-          path: onepiece-app/android/app/release/otakuai-debug.apk
+          name: ${{ env.PERSONA }}-debug-${{ github.run_number }}
+          path: unified-app/android/app/release/${{ env.PERSONA }}-debug.apk
           retention-days: 30
