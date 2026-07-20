@@ -65,6 +65,7 @@ router.post('/register', validate(registerSchema), async (req, res) => {
     });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Username or email already taken' });
+    console.error(`[Auth][${req.id}] register failed: ${err.message}`);
     res.status(500).json({ error: 'Registration failed' });
   }
 });
@@ -89,7 +90,8 @@ router.post('/login', validate(loginSchema), async (req, res) => {
         res.json({ user: toAuthUser(user), history: [] });
       }
     });
-  } catch {
+  } catch (err) {
+    console.error(`[Auth][${req.id}] login failed: ${err.message}`);
     res.status(500).json({ error: 'Login failed' });
   }
 });
@@ -124,6 +126,7 @@ router.put('/profile', validate(profileSchema), async (req, res) => {
     res.json({ user: toAuthUser(user) });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Username already taken' });
+    console.error(`[Auth][${req.id}] profile update failed: ${err.message}`);
     res.status(500).json({ error: 'Profile update failed' });
   }
 });

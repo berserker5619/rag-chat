@@ -122,7 +122,7 @@ export class RegisterPage {
     this.loading = true;
     this.auth.register(this.username, this.email, this.password).subscribe({
       next : () => this.router.navigate(['/home'], { replaceUrl: true }),
-      error: err => { this.error = err.error?.error || 'Registration failed'; this.loading = false; },
+      error: err => { this.error = err.message || 'Registration failed'; this.loading = false; },
     });
   }
 }

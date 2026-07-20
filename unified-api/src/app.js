@@ -130,10 +130,13 @@ app.get('/', (req, res) => res.json({
   routes  : Object.keys(configs).map(id => `/${id}`),
 }));
 
-app.use((req, res) => res.status(404).json({ error: 'Not found', path: req.path }));
+app.use((req, res) => {
+  console.warn(`[404] [${req.id}] ${req.method} ${req.path}`);
+  res.status(404).json({ error: 'Not found', path: req.path });
+});
 
 app.use((err, req, res, _next) => {
-  console.error(`[Error] ${err.message}`);
+  console.error(`[Error] [${req.id}] ${req.method} ${req.path} — ${err.message}`);
   if (err.message?.startsWith('CORS blocked'))
     return res.status(403).json({ error: 'CORS error', message: err.message });
   res.status(err.status || 500).json({

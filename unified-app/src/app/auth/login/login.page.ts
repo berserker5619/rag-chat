@@ -96,7 +96,7 @@ export class LoginPage {
     this.loading = true;
     this.auth.login(this.email, this.password).subscribe({
       next : () => this.router.navigate(['/home'], { replaceUrl: true }),
-      error: err => { this.error = err.error?.error || 'Login failed'; this.loading = false; },
+      error: err => { this.error = err.message || 'Login failed'; this.loading = false; },
     });
   }
 }

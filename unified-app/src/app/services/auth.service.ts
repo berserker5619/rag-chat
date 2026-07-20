@@ -34,7 +34,9 @@ export class AuthService {
         try {
             const stored = localStorage.getItem(USER_KEY);
             if (stored) this.userSubject.next(JSON.parse(stored));
-        } catch { }
+        } catch {
+            localStorage.removeItem(USER_KEY);
+        }
     }
 
     private setUser(user: AuthUser | null) {

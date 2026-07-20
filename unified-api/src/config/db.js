@@ -7,19 +7,26 @@ const connections = {};
 async function connectAll(configs) {
   const base = process.env.MONGO_URI_BASE || 'mongodb://localhost:27017';
   for (const [appId, cfg] of Object.entries(configs)) {
-    const conn = mongoose.createConnection(`${base}/${cfg.dbName}`);
+    const uri  = `${base}/${cfg.dbName}`;
+    const conn = mongoose.createConnection(uri);
     await conn.asPromise();
     registerUser(conn);
     registerSession(conn);
     connections[appId] = conn;
     console.log(`[DB] ${appId} → ${cfg.dbName}`);
+
+    conn.on('error',        err => console.error(`[DB][${appId}] Error: ${err.message}`));
+    conn.on('disconnected', ()  => console.warn(`[DB][${appId}] Disconnected — MongoDB unreachable`));
+    conn.on('reconnected',  ()  => console.log(`[DB][${appId}] Reconnected`));
   }
 }
 
 function getModel(appId, name) {
   const conn = connections[appId];
   if (!conn) throw new Error(`No DB connection for persona: ${appId}`);
-  return conn.models[name];
+  const model = conn.models[name];
+  if (!model) throw new Error(`Model "${name}" not registered for persona: ${appId}`);
+  return model;
 }
 
 module.exports = { connectAll, getModel };

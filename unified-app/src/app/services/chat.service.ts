@@ -162,7 +162,9 @@ export class ChatService {
       if (!res.ok) return;
       const data = await res.json();
       if (data.history?.length) this.groupAndRestoreHistory(data.history);
-    } catch { }
+    } catch (err) {
+      console.warn('[ChatService] restoreGuestHistory failed:', err);
+    }
   }
 
   private linkThenRestore(): void {
@@ -289,8 +291,9 @@ export class ChatService {
     try {
       await this._chatRequest(question, universe);
     } catch (err: any) {
-      this.updateLastMessage({ content: `Error: ${err.message}`, streaming: false });
-      this.errorSubject.next(err.message);
+      const msg = err?.message || 'Something went wrong';
+      this.updateLastMessage({ content: `Error: ${msg}`, streaming: false });
+      this.errorSubject.next(msg);
     } finally {
       this.loadingSubject.next(false);
     }
@@ -311,8 +314,9 @@ export class ChatService {
     try {
       await this._agentRequest(question, universe);
     } catch (err: any) {
-      this.updateLastMessage({ content: `Agent error: ${err.message}`, streaming: false });
-      this.errorSubject.next(err.message);
+      const msg = err?.message || 'Something went wrong';
+      this.updateLastMessage({ content: `Agent error: ${msg}`, streaming: false });
+      this.errorSubject.next(msg);
     } finally {
       this.loadingSubject.next(false);
     }
@@ -322,6 +326,7 @@ export class ChatService {
 
   private _chatRequest(question: string, universe: string | null): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (!this.socket.connected) { reject(new Error('Not connected — tap to retry')); return; }
       const timeout = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 120_000);
       const onToken   = ({ token }: any) => {
         const msgs = this.universeMessages.get(this.activeStreamingUniverse) || [];
@@ -342,6 +347,7 @@ export class ChatService {
 
   private _agentRequest(question: string, universe: string | null): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (!this.socket.connected) { reject(new Error('Not connected — tap to retry')); return; }
       const timeout = setTimeout(() => { cleanup(); reject(new Error('Request timeout')); }, 600_000);
       const onStep = (step: AgentStep) => {
         const msgs = this.universeMessages.get(this.activeStreamingUniverse) || [];
