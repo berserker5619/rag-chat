@@ -99,6 +99,20 @@ RAG + ReAct        RAG + ReAct         - unified_sessions db
 agent              agent
 ```
 
+## Dark Archive — Knowledge Base
+
+| Source | Wiki | Chunk size |
+|---|---|---|
+| SCP Foundation | scp-wiki.wikidot.com | 300 words |
+| True Crime | Wikipedia | 350 words |
+| Historical Atrocities | Wikipedia | 350 words |
+| Criminal Organizations | Wikipedia | 350 words |
+| Cults & Extremism | Wikipedia | 350 words |
+
+Single ChromaDB collection (`darkarchive`). Same hybrid retrieval as OtakuAI: BM25 + vector → RRF → CrossEncoder reranker.
+
+---
+
 See [architecture.md](architecture.md) for full detail on middleware chain, socket init, dual Mongoose connections, and Android dual-APK build.
 
 ---
