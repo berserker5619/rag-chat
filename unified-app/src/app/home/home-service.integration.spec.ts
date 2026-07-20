@@ -12,9 +12,9 @@ describe('HomePage + ChatService integration', () => {
   let chatService: ChatService;
 
   beforeEach(async () => {
-    (globalThis as any).fetch = jest.fn().mockResolvedValue({
-      ok: false, json: () => Promise.resolve({}),
-    } as unknown as Response);
+    // Never resolves — prevents restoreGuestHistory().finally() from firing
+    // historyLoadedSubject.next(true) between beforeEach resets and test runs
+    (globalThis as any).fetch = jest.fn().mockReturnValue(new Promise(() => {}));
 
     jest.spyOn(Storage.prototype, 'getItem').mockReturnValue(null);
     jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});

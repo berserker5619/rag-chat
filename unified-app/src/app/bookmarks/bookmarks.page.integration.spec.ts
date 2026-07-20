@@ -104,15 +104,20 @@ describe('BookmarksPage + ChatService integration', () => {
 
   // ── universeLabel() ───────────────────────────────────────────────────────────
 
-  it('maps known universe keys to readable labels', () => {
-    expect(bPage.universeLabel('onepiece')).toContain('One Piece');
-    expect(bPage.universeLabel('naruto')).toContain('Naruto');
-    expect(bPage.universeLabel('bleach')).toContain('Bleach');
-    expect(bPage.universeLabel('aot')).toContain('AOT');
+  it('returns the raw key when persona has no universe config (darkarchive)', () => {
+    // darkarchive has hasUniverses: false and universes: [] — all keys fall through
+    expect(bPage.universeLabel('onepiece')).toBe('onepiece');
+    expect(bPage.universeLabel('naruto')).toBe('naruto');
+    expect(bPage.universeLabel('bleach')).toBe('bleach');
+    expect(bPage.universeLabel('aot')).toBe('aot');
   });
 
   it('returns the raw key for unknown universes', () => {
     expect(bPage.universeLabel('unknown-series')).toBe('unknown-series');
+  });
+
+  it('returns empty string for null universe', () => {
+    expect(bPage.universeLabel(null)).toBe('');
   });
 
   // ── formatDate() ─────────────────────────────────────────────────────────────

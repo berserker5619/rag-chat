@@ -1,35 +1,57 @@
-import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewInit } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { ToastController, AlertController, IonTextarea } from '@ionic/angular';
+import {
+  ToastController, AlertController,
+  IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
+  IonContent, IonFooter, IonTextarea,
+} from '@ionic/angular/standalone';
+import { addIcons } from 'ionicons';
+import {
+  personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
+  chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
+  checkmarkCircleOutline, hourglassOutline, documentTextOutline,
+  star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
+  send, alertCircleOutline,
+} from 'ionicons/icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { ChatService, Message } from '../services/chat.service';
 import { AuthService } from '../services/auth.service';
-import { HttpClient } from '@angular/common/http';
+import { MarkdownPipe } from '../pipes/markdown.pipe';
 import { environment } from '../../environments/environment';
 
 @Component({
   selector   : 'app-home',
   templateUrl: 'home.page.html',
   styleUrls  : ['home.page.scss'],
-  standalone : false,
+  standalone : true,
+  imports    : [
+    CommonModule, FormsModule,
+    IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
+    IonContent, IonFooter, IonTextarea,
+    MarkdownPipe,
+  ],
 })
-export class HomePage implements OnInit, OnDestroy, AfterViewInit {
+export class HomePage implements OnInit, OnDestroy {
   @ViewChild('messageList') messageList!: ElementRef<HTMLDivElement>;
   @ViewChild('inputField')  inputField!: IonTextarea;
 
   readonly persona = environment.persona;
 
   messages      : Message[] = [];
-  query          = '';
+  question       = '';
   loading        = false;
   agentMode      = false;
   serverOffline  = false;
   showScrollFab  = false;
   showRecent     = false;
   chipsOpen      = true;
+  tipsExpanded   = true;
   chunkCount     = 0;
+  bookmarkedIds  = new Set<string>();
   expandedSteps  = new Set<string>();
   selectedUniverse = this.persona.defaultUniverse || 'all';
 
@@ -41,13 +63,21 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     private toast      : ToastController,
     private alertCtrl  : AlertController,
     private router     : Router,
-    private http       : HttpClient,
-  ) {}
+  ) {
+    addIcons({
+      personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
+      chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
+      checkmarkCircleOutline, hourglassOutline, documentTextOutline,
+      star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
+      send, alertCircleOutline,
+    });
+  }
 
   ngOnInit() {
     this.subs.push(
       this.chatService.messages$.subscribe(msgs => {
         this.messages = msgs;
+        if (msgs.some(m => m.id !== 'welcome')) this.tipsExpanded = false;
         if (!msgs.length && this.chatService['historyLoadedSubject']?.value) {
           this.chatService.addWelcomeMessage();
         }
@@ -60,24 +90,24 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
         if (loaded && !this.messages.length) this.chatService.addWelcomeMessage();
       }),
       this.chatService.error$.subscribe(e => {
-        if (e) this.serverOffline = e.includes('Failed to fetch') || e.includes('NetworkError');
-        else   this.serverOffline = false;
+        this.serverOffline = !!(e && (e.includes('Failed to fetch') || e.includes('NetworkError')));
+      }),
+      this.chatService.bookmarks$.subscribe(bs => {
+        this.bookmarkedIds = new Set(bs.map(b => b.id));
       }),
     );
     this.fetchStats();
   }
 
-  ngAfterViewInit() { this.scrollToBottom(); }
-  ngOnDestroy()     { this.subs.forEach(s => s.unsubscribe()); }
+  ngOnDestroy() { this.subs.forEach(s => s.unsubscribe()); }
 
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   private fetchStats() {
-    this.http.get<any>(`${environment.apiUrl}/health/stats`, { withCredentials: true })
-      .subscribe({
-        next : d => { this.chunkCount = d.chunks || d.rag?.total_chunks || 0; this.serverOffline = false; },
-        error: () => { this.serverOffline = true; },
-      });
+    this.chatService.stats().subscribe({
+      next : d => { this.chunkCount = d.chunks || d.rag?.total_chunks || 0; this.serverOffline = false; },
+      error: () => { this.serverOffline = true; },
+    });
   }
 
   // ── Universe (OtakuAI only) ────────────────────────────────────────────────
@@ -97,11 +127,18 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     if (this.persona.hasUniverses && this.activeUniverse) {
       return this.agentMode ? this.activeUniverse.agentChips : this.activeUniverse.chips;
     }
-    // darkarchive static chips
     return this.agentMode ? AGENT_CHIPS : CHIPS;
   }
 
   get recentQueries(): string[] { return this.chatService.recentQuestions; }
+
+  // ── Computed ───────────────────────────────────────────────────────────────
+
+  get charCount():      number  { return this.question.length; }
+  get showCounter():    boolean { return this.charCount > 400; }
+  get charsLeft():      number  { return 500 - this.charCount; }
+  get isLastStreaming(): boolean { return this.messages.length > 0 && !!this.messages[this.messages.length - 1].streaming; }
+  get hasRealMessages(): boolean { return this.messages.some(m => m.id !== 'welcome'); }
 
   // ── Input ──────────────────────────────────────────────────────────────────
 
@@ -112,7 +149,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   onBlur() { setTimeout(() => { this.showRecent = false; }, 200); }
 
   send() {
-    const q = this.query.trim();
+    const q = this.question.trim();
     if (!q || this.loading) return;
     try { Haptics.impact({ style: ImpactStyle.Light }); } catch { }
     if (this.agentMode) {
@@ -120,15 +157,15 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     } else {
       this.chatService.sendMessage(q);
     }
-    this.query     = '';
-    this.showRecent = false;
-    this.chipsOpen  = false;
+    this.question   = '';
+    this.showRecent  = false;
+    this.chipsOpen   = false;
     setTimeout(() => this.scrollToBottom(), 100);
   }
 
-  askChip(chip: string) { this.query = chip; this.send(); }
+  askChip(chip: string) { this.question = chip; this.send(); }
 
-  useRecent(r: string) { this.query = r; this.showRecent = false; this.inputField.setFocus(); }
+  useRecent(r: string) { this.question = r; this.showRecent = false; this.inputField.setFocus(); }
 
   // ── Agent mode ─────────────────────────────────────────────────────────────
 
@@ -137,6 +174,10 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     this.showToast(this.agentMode ? 'AGENT MODE OFF' : 'AGENT MODE — multi-step reasoning');
   }
 
+  // ── Tips ───────────────────────────────────────────────────────────────────
+
+  toggleTips() { this.tipsExpanded = !this.tipsExpanded; }
+
   // ── Steps ──────────────────────────────────────────────────────────────────
 
   toggleSteps(id: string) {
@@ -144,7 +185,9 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     else this.expandedSteps.add(id);
   }
 
-  countQueries(msg: Message): number {
+  isStepsExpanded(id: string): boolean { return this.expandedSteps.has(id); }
+
+  countSearches(msg: Message): number {
     return (msg.agentSteps || []).filter(s => s.type === 'action').length;
   }
 
@@ -174,7 +217,8 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
           this.chatService.clearMessages();
           this.chatService.clearSession().subscribe();
           this.expandedSteps.clear();
-          this.chipsOpen = true;
+          this.chipsOpen   = true;
+          this.tipsExpanded = true;
         }},
       ],
     });
@@ -185,7 +229,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     try { await Clipboard.write({ string: text }); this.showToast('COPIED'); } catch { }
   }
 
-  trackById(_: number, m: Message) { return m.id; }
+  trackByMessage(_: number, m: Message) { return m.id; }
 
   formatTime(d: Date): string {
     return new Date(d).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -208,7 +252,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   }
 }
 
-// ── Dark Archive static chips (used when persona.hasUniverses=false) ─────────
+// ── Dark Archive static chips ──────────────────────────────────────────────────
 
 const CHIPS = [
   'Who was Ted Bundy and how did he evade capture for so long?',

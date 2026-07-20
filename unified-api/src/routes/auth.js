@@ -162,3 +162,7 @@ router.post('/logout', (req, res) => {
 });
 
 module.exports = router;
+module.exports.registerSchema   = registerSchema;
+module.exports.loginSchema      = loginSchema;
+module.exports.profileSchema    = profileSchema;
+module.exports.linkSessionSchema = linkSessionSchema;

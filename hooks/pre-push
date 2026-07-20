@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Pre-push hook — runs every test suite; blocks the push on any failure.
+# Keep this in hooks/pre-push (versioned).  .git/hooks/pre-push delegates here.
+
+set -uo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+FAIL=0
+RED='\033[0;31m'
+GRN='\033[0;32m'
+YEL='\033[0;33m'
+NC='\033[0m'
+
+divider() { echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"; }
+
+run_suite() {
+    local label="$1"; shift
+    echo ""
+    echo -e "${YEL}▶  ${label}${NC}"
+    if "$@"; then
+        echo -e "${GRN}   ✓ passed${NC}"
+    else
+        echo -e "${RED}   ✗ FAILED${NC}"
+        FAIL=1
+    fi
+}
+
+echo ""
+divider
+echo "  Pre-push: running all test suites"
+divider
+
+run_suite "Angular  (unified-app)" \
+    bash -c "cd '${ROOT}/unified-app'    && npx jest --config jest.config.js --no-coverage"
+
+run_suite "Express  (unified-api)" \
+    bash -c "cd '${ROOT}/unified-api'    && npx jest --forceExit --no-coverage"
+
+run_suite "Python   (foundation-rag)" \
+    bash -c "cd '${ROOT}/foundation-rag' && python -m pytest -q"
+
+echo ""
+divider
+if [ "$FAIL" -ne 0 ]; then
+    echo -e "${RED}  PUSH BLOCKED — fix failing tests first${NC}"
+    divider
+    exit 1
+fi
+echo -e "${GRN}  All tests passed — pushing${NC}"
+divider
+exit 0

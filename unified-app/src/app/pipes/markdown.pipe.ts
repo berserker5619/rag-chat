@@ -6,9 +6,10 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 export class MarkdownPipe implements PipeTransform {
   constructor(private sanitizer: DomSanitizer) {}
 
-  transform(value: string): SafeHtml {
+  transform(value: string | undefined | null): SafeHtml {
     if (!value) return '';
-    const html = marked.parse(value) as string;
+    const raw  = marked.parse(value, { breaks: true }) as string;
+    const html = raw.replace(/<\/p>\n<p>/g, '</p><p>');
     return this.sanitizer.bypassSecurityTrustHtml(html);
   }
 }

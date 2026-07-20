@@ -8,6 +8,8 @@ import { AuthService } from './auth.service';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
+export type Universe = string;
+
 export interface AgentStep {
   type    : 'thought' | 'action' | 'observation' | 'final_answer' | 'error' | 'status';
   content ?: string;
@@ -47,7 +49,7 @@ export class ChatService {
 
   private readonly persona = environment.persona;
   // Universe key used when personas don't have universe tabs
-  private readonly SINGLE_KEY = 'default';
+  private readonly SINGLE_KEY = 'all';
 
   // Per-universe (or single) message storage
   private universeMessages        = new Map<string, Message[]>();
@@ -213,7 +215,6 @@ export class ChatService {
   // ── Universe ──────────────────────────────────────────────────────────────
 
   setUniverse(key: string): void {
-    if (!this.persona.hasUniverses) return;
     this.universeSubject.next(key);
     localStorage.setItem('selectedUniverse', key);
     this.messagesSubject.next(this.universeMessages.get(key) || []);
@@ -378,7 +379,7 @@ export class ChatService {
     const idx     = current.findIndex(b => b.id === msg.id);
     const updated = idx >= 0
       ? current.filter((_, i) => i !== idx)
-      : [...current, { id: msg.id, content: msg.content, sources: msg.sources, universe: msg.universe ?? null, timestamp: new Date().toISOString() }];
+      : [...current, { id: msg.id, content: msg.content, sources: msg.sources, universe: this.universeSubject.value, timestamp: new Date().toISOString() }];
     this.bookmarksSubject.next(updated);
     localStorage.setItem('bookmarks', JSON.stringify(updated));
   }
@@ -391,13 +392,17 @@ export class ChatService {
     localStorage.setItem('bookmarks', JSON.stringify(updated));
   }
 
-  private addRecent(q: string): void {
+  addRecent(q: string): void {
     const updated = [q, ...this.recentSubject.value.filter(r => r !== q)].slice(0, 10);
     this.recentSubject.next(updated);
     localStorage.setItem('recentQuestions', JSON.stringify(updated));
   }
 
   // ── HTTP endpoints ────────────────────────────────────────────────────────
+
+  health(): Observable<any> {
+    return this.http.get<any>(`${this.apiUrl}/health`, { headers: this.getHeaders() });
+  }
 
   stats(): Observable<any> {
     return this.http.get<any>(`${this.apiUrl}/health/stats`, { headers: this.getHeaders() });

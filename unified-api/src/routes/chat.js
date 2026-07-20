@@ -41,3 +41,4 @@ router.delete('/session', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.chatSchema = chatSchema;

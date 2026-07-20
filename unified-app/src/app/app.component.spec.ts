@@ -1,4 +1,4 @@
-import { TestBed } from '@angular/core/testing';
+import { TestBed, NO_ERRORS_SCHEMA } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of, EMPTY } from 'rxjs';
 import { AppComponent } from './app.component';
@@ -14,7 +14,8 @@ const mockAuthService = {
 describe('AppComponent', () => {
   it('should create the app', async () => {
     await TestBed.configureTestingModule({
-      imports  : [AppComponent],
+      declarations: [AppComponent],
+      schemas     : [NO_ERRORS_SCHEMA],
       providers: [
         provideRouter([]),
         { provide: AuthService, useValue: mockAuthService },

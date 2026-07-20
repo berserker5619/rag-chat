@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { DomSanitizer } from '@angular/platform-browser';
-import { MarkdownPipe } from './markdown.pipe';
+import { MarkdownPipe } from '../pipes/markdown.pipe';
 
 describe('MarkdownPipe', () => {
   let pipe: MarkdownPipe;
