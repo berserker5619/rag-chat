@@ -1,14 +1,20 @@
-# OtakuAI
+# OtakuAI + Dark Archive
 
-An AI assistant that answers questions across 6 anime universes using a RAG pipeline and a ReAct reasoning agent — delivered as an Android app.
+Two AI chat apps sharing a single codebase, single API server, and single ngrok tunnel. Persona is selected by URL path prefix and Angular build configuration.
+
+| | OtakuAI | Dark Archive |
+|---|---|---|
+| Theme | Anime (7 universes) | Foundation comics |
+| Package | `com.otakuai.app` | `com.darkarchive.app` |
+| RAG | onepiece-rag :8000 | foundation-rag :8001 |
 
 ---
 
 ## What it does
 
-**Chat mode** — pick an anime universe (or search All), ask any question, get an answer grounded in wiki content.
+**Chat mode** — pick a universe (or All), ask any question, get an answer grounded in wiki content.
 
-**Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen. Best for cross-universe comparison questions.
+**Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen.
 
 ```
 User: If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?
@@ -23,7 +29,7 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 
 ---
 
-## Universes
+## OtakuAI — Universes
 
 | Anime | Chunks | Wiki |
 |---|---|---|
@@ -41,17 +47,18 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 
 | Layer | Tech |
 |---|---|
-| LLM | Llama 3.3 70B via Groq API (free tier) |
+| LLM | Llama 3.3 70B via Groq API |
 | Embeddings | nomic-embed-text via Ollama (local) |
 | Vector DB | ChromaDB — one collection per universe |
 | Keyword search | BM25 (rank-bm25) per universe |
 | Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 |
 | Retrieval | Hybrid: vector + BM25 → RRF → reranking |
-| Backend | FastAPI (Python) + Express BFF (Node.js) |
-| Realtime | Socket.IO (streaming chat + agent steps) |
+| Agent | ReAct loop — `lookup(name)`, `search_wiki(query)` |
+| API | Express :3001 — persona-routed, single process |
+| Realtime | Socket.IO (two paths: `/otakuai/socket.io`, `/darkarchive/socket.io`) |
 | Auth | express-session + connect-mongo + bcrypt |
-| Database | MongoDB (user accounts + chat history) |
-| Frontend | Ionic Angular + Capacitor |
+| Database | MongoDB (two DBs, two Mongoose connections) |
+| Frontend | Ionic Angular + Capacitor (one project, two build configs) |
 | Tunnel | ngrok fixed domain |
 
 ---
@@ -59,42 +66,53 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 ## Architecture
 
 ```
-Android APK
-    │ HTTPS + HttpOnly cookie (auth) / x-device-id header (guest)
-ngrok tunnel (fixed domain)
-    │ :3000
-Express BFF          ← auth sessions (MongoDB), chat sessions (MongoDB ChatSession), universe routing
-    │  ├── Socket.IO  ← streaming chat + agent steps
-    │  └── REST       ← auth, history, health
-    │ :8000
-FastAPI
-    ├── Groq API     ← LLM (remote, free)
-    ├── Ollama       ← embeddings (local)
-    └── ChromaDB ×6  ← one collection per universe
-
-MongoDB              ← user accounts + per-(userId, universe) chat sessions
+  OtakuAI APK                     Dark Archive APK
+  com.otakuai.app                  com.darkarchive.app
+  Ionic + Capacitor                Ionic + Capacitor
+  Universe tabs (7 tabs)           Single chat mode
+  apiUrl: .../otakuai              apiUrl: .../darkarchive
+  socketPath: /otakuai/socket.io   socketPath: /darkarchive/socket.io
+       |                                 |
+       +----------------+----------------+
+                        | HTTPS
+                        v
+           ngrok  precisely-nearby-foal.ngrok-free.app
+                        |
+                        | HTTP localhost:3001
+                        v
+                  unified-api  (Express :3001)
+                  /:persona(otakuai|darkarchive)
+                  - injects req.appId, req.appConfig
+                  - injects req.User, req.ChatSession, req.rag
+                  - REST: /auth/*, /chat, /health
+                  - Socket.IO: /otakuai/socket.io
+                               /darkarchive/socket.io
+                  - OtakuAI: LRU cache + request queue
+                        |
+        +---------------+---------------+
+        |               |               |
+        v               v               v
+onepiece-rag      foundation-rag      MongoDB
+FastAPI :8000      FastAPI :8001       - otakuai db
+6-universe anime   Dark Archive        - foundation db
+RAG + ReAct        RAG + ReAct         - unified_sessions db
+agent              agent
 ```
 
-The agent uses two generic tools:
-- `lookup(name)` — any named entity (character, ability, arc, location…)
-- `search_wiki(query)` — general concepts, rankings, events
-
-When universe=all, results from all 6 collections are merged via RRF before ranking.
-
-Guests use a client-generated device UUID persisted to `localStorage` — sent as the `x-device-id` header on every request. Guests can chat immediately with no account. Registering transfers guest history to the new account. Logged-in users get cross-device chat history synced per universe via MongoDB.
+See [architecture.md](architecture.md) for full detail on middleware chain, socket init, dual Mongoose connections, and Android dual-APK build.
 
 ---
 
 ## Project Structure
 
 ```
-onepiece-rag/       FastAPI server, ReAct agent, RAG pipeline, scrapers
-onepiece-api/       Express BFF (auth, sessions, Socket.IO, universe routing)
-onepiece-app/       Ionic Angular app + Android project
-onepiece-e2e/       Appium E2E test suite (WebdriverIO)
-start-all.ps1       Start all services + ngrok tunnel
-build-apk.ps1       Full APK build pipeline
-architecture.md     Detailed architecture docs
+unified-api/        Express :3001 — persona routing, auth, Socket.IO, RAG proxy
+unified-app/        Ionic Angular app + Android project (both personas)
+onepiece-rag/       FastAPI :8000 — OtakuAI RAG + ReAct agent
+foundation-rag/     FastAPI :8001 — Dark Archive RAG + ReAct agent
+start-unified.ps1   Start services for one or both personas
+build-apk.ps1       Local APK build + sign
+architecture.md     Full architecture reference
 devlog.md           Chronological dev log
 ```
 
@@ -103,76 +121,101 @@ devlog.md           Chronological dev log
 ## Setup
 
 ### Prerequisites
-- Python 3.10+
-- Node.js 18+
-- MongoDB (local or Atlas)
-- Ollama (with `nomic-embed-text` pulled)
-- Groq API key (free at [console.groq.com](https://console.groq.com))
-- Android Studio (for APK builds)
-- ngrok account + fixed domain (for tunnel)
 
-### 1. RAG server
+- Python 3.10+
+- Node.js 22+
+- MongoDB (local)
+- Ollama with `nomic-embed-text` pulled
+- Groq API key — [console.groq.com](https://console.groq.com) (free tier)
+- Android Studio (local APK builds only)
+- ngrok account + fixed domain
+
+### 1. RAG servers
 
 ```bash
+# OtakuAI
 cd onepiece-rag
 pip install -r requirements.txt
+echo "GROQ_API_KEY=your_key" > .env
+uvicorn server:app --host 0.0.0.0 --port 8000
 
-# Create .env with your Groq key
-echo "GROQ_API_KEY=your_key_here" > .env
+# Dark Archive
+cd foundation-rag
+pip install -r requirements.txt
+echo "GROQ_API_KEY=your_key" > .env
+uvicorn server:app --host 0.0.0.0 --port 8001
+```
 
-# Scrape and index each universe (one-time)
+First run only — scrape and index:
+
+```bash
+# OtakuAI universes
 python scrape_wiki.py --anime onepiece
 python build_index_anime.py --anime onepiece
 # repeat for naruto, bleach, aot, tokyoghoul, deathnote
 
-# Start server
-uvicorn server:app --host 0.0.0.0 --port 8000
+# Dark Archive
+python scrape_wiki.py
+python build_index.py
 ```
 
-### 2. Express BFF
+### 2. Unified API
 
 ```bash
-cd onepiece-api
+cd unified-api
 npm install
-
-# Create .env
-echo "MONGODB_URI=mongodb://localhost:27017/otakuai" >> .env
-echo "SESSION_SECRET=change_me_in_prod" >> .env
-
-npm start
+# .env
+MONGODB_URI=mongodb://localhost:27017
+SESSION_SECRET=change_me
+node server.js
 ```
 
-### 3. Tunnel + APK
+### 3. Start everything
 
 ```powershell
-# Start everything (FastAPI + Express + ngrok)
-.\start-all.ps1
+.\start-unified.ps1 -App otakuai      # OtakuAI only
+.\start-unified.ps1 -App darkarchive  # Dark Archive only
+.\start-unified.ps1 -App both         # Both personas
+```
 
-# Build and sign APK
+---
+
+## Building APKs
+
+### Local (one persona at a time)
+
+```powershell
 .\build-apk.ps1
 ```
 
+Swaps Android persona files, runs Gradle, signs, installs via ADB.
+
+### CI — both APKs in parallel (GitHub Actions)
+
+Push to `main` or trigger manually via **Actions → Build & Sign APK → Run workflow**.
+
+The workflow uses a matrix strategy (`persona: [otakuai, darkarchive]`). Each job runs on a separate runner simultaneously:
+
+- **otakuai job** — builds `production-otakuai` Angular config, uses default Android files
+- **darkarchive job** — builds `production` Angular config, then swaps `applicationId`, `strings.xml`, icons, and background color before Gradle
+
+Both signed APKs are uploaded as artifacts (`otakuai-debug-<run>`, `darkarchive-debug-<run>`).
+
+**Required secrets** (Settings → Secrets → Actions):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 your.jks` |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore password |
+| `ANDROID_KEY_ALIAS` | key alias |
+| `ANDROID_KEY_PASSWORD` | key password |
+
+If secrets are not set, the CI generates a throwaway keystore — the APK installs but OTA updates won't work across runs.
+
 ---
 
-## Data
+## Auth & Guest Mode
 
-Each universe is scraped from its Fandom wiki using `scrape_wiki.py` (MediaWiki API) and indexed into a separate ChromaDB collection via `build_index_anime.py`.
+Guests chat immediately with no account — identified by a UUID in `localStorage` sent as `x-device-id`. Registering merges guest history into the new account. Logged-in users get cross-device history per universe synced via MongoDB.
 
-Raw data files (`*_data.json`, `*_chroma_db/`) are gitignored due to size. Re-generate with:
-
-```bash
-python scrape_wiki.py --anime <name>
-python build_index_anime.py --anime <name>
-```
-
-Death Note uses `--chunk-size 200` (smaller wiki, finer chunks improve retrieval).
-
----
-
-## One-command start (Windows)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\start-all.ps1
-```
-
-Kills old processes on ports 8000/3000, starts FastAPI + Express + ngrok, prints the public URL.
+Sessions use `HttpOnly; Secure; SameSite=None` cookies stored in a shared `unified_sessions` MongoDB collection, so one cookie works across both personas.
