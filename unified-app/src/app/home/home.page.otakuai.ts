@@ -1,19 +1,40 @@
 import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
-import { ToastController, AlertController, IonTextarea } from '@ionic/angular';
+import {
+  ToastController, AlertController,
+  IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
+  IonContent, IonFooter, IonTextarea,
+} from '@ionic/angular/standalone';
+import { addIcons } from 'ionicons';
+import {
+  personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
+  chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
+  checkmarkCircleOutline, hourglassOutline, documentTextOutline,
+  star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
+  send, alertCircleOutline,
+} from 'ionicons/icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { ChatService, Message } from '../services/chat.service';
 import { AuthService } from '../services/auth.service';
 import { ThemeService } from '../services/theme.service';
+import { MarkdownPipe } from '../pipes/markdown.pipe';
 import { environment } from '../../environments/environment';
 
 @Component({
   selector   : 'app-home',
   templateUrl: 'home.page.otakuai.html',
   styleUrls  : ['home.page.otakuai.scss'],
-  standalone : false,
+  standalone : true,
+  imports    : [
+    CommonModule, FormsModule,
+    IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
+    IonContent, IonFooter, IonTextarea,
+    MarkdownPipe,
+  ],
 })
 export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('messageList') messageList!: ElementRef<HTMLDivElement>;
@@ -42,7 +63,15 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     private toast       : ToastController,
     private alertCtrl   : AlertController,
     private router      : Router,
-  ) {}
+  ) {
+    addIcons({
+      personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
+      chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
+      checkmarkCircleOutline, hourglassOutline, documentTextOutline,
+      star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
+      send, alertCircleOutline,
+    });
+  }
 
   ngOnInit() {
     this.themeService.init();
