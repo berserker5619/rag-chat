@@ -7,14 +7,14 @@ Two personas (OtakuAI and Dark Archive) share a single codebase, single API serv
 ## System Overview
 
 ```
-  OtakuAI APK                          Dark Archive APK
-  com.otakuai.app                       com.darkarchive.app
-  Ionic + Capacitor                     Ionic + Capacitor
-  Universe tabs (7 tabs)                Single chat mode
-  apiUrl: .../otakuai                   apiUrl: .../darkarchive
-  socketPath: /otakuai/socket.io        socketPath: /darkarchive/socket.io
-       |                                      |
-       +------------------+-------------------+
+  OtakuAI APK                     Dark Archive APK
+  com.otakuai.app                  com.darkarchive.app
+  Ionic + Capacitor                Ionic + Capacitor
+  Universe tabs (7 tabs)           Single chat mode
+  apiUrl: .../otakuai              apiUrl: .../darkarchive
+  socketPath: /otakuai/socket.io   socketPath: /darkarchive/socket.io
+       |                                 |
+       +----------------+----------------+
                           | HTTPS
                           v
              ngrok  precisely-nearby-foal.ngrok-free.app
