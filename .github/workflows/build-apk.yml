@@ -67,6 +67,25 @@ jobs:
         working-directory: unified-app
         run: npx cap sync android
 
+      - name: Swap Android persona files (darkarchive only)
+        if: matrix.persona == 'darkarchive'
+        working-directory: unified-app/android/app
+        run: |
+          # applicationId only — namespace stays com.otakuai.app (Java source package)
+          sed -i 's/applicationId "com.otakuai.app"/applicationId "com.darkarchive.app"/' build.gradle
+          # strings.xml: app name + package/scheme IDs
+          sed -i 's/com\.otakuai\.app/com.darkarchive.app/g' src/main/res/values/strings.xml
+          sed -i 's/>OtakuAI</>Dark Archive</g' src/main/res/values/strings.xml
+          # icons: copy committed dark variants over the active files
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp src/main/res/mipmap-${density}/ic_launcher_foreground_dark.png \
+               src/main/res/mipmap-${density}/ic_launcher_foreground.png
+            cp src/main/res/mipmap-${density}/ic_launcher_dark.png \
+               src/main/res/mipmap-${density}/ic_launcher.png
+          done
+          # launcher background color
+          sed -i 's/#0A0A14/#140000/g' src/main/res/values/ic_launcher_background.xml
+
       - name: Set Android SDK path
         working-directory: unified-app/android
         run: echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
