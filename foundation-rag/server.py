@@ -13,7 +13,7 @@ from typing import List, Optional
 
 import ollama
 import chromadb
-from groq import Groq
+from groq import Groq, RateLimitError, APITimeoutError, APIConnectionError, APIStatusError
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
 from fastapi import FastAPI, HTTPException, Request, status
@@ -55,6 +55,10 @@ rate_limiter  = defaultdict(list)
 
 def tokenize(text: str) -> list:
     return re.findall(r'\w+', text.lower())
+
+
+def _safe_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 async def _cleanup_rate_limiter():
@@ -147,8 +151,11 @@ def _check_rate(client_ip: str) -> bool:
 # ── Embedding ─────────────────────────────────────────────────────────────────
 
 def _embed(text: str) -> list[float]:
-    resp = ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)
-    return resp["embedding"]
+    try:
+        resp = ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)
+        return resp["embedding"]
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Embedding service unavailable: {e}")
 
 
 # ── Retrieval ─────────────────────────────────────────────────────────────────
@@ -156,16 +163,22 @@ def _embed(text: str) -> list[float]:
 def _vector_search(query: str, n: int = TOP_K * 3) -> tuple[list, list]:
     if db_collection is None:
         return [], []
-    embedding = _embed(query)
-    results   = db_collection.query(
-        query_embeddings = [embedding],
-        n_results        = n,
-        include          = ["documents", "metadatas", "distances"],
-    )
-    docs    = results["documents"][0]
-    metas   = results["metadatas"][0]
-    sources = [m.get("source", "Unknown") for m in metas]
-    return docs, sources
+    try:
+        embedding = _embed(query)
+        results   = db_collection.query(
+            query_embeddings = [embedding],
+            n_results        = n,
+            include          = ["documents", "metadatas", "distances"],
+        )
+        docs    = results["documents"][0]
+        metas   = results["metadatas"][0]
+        sources = [m.get("source", "Unknown") for m in metas]
+        return docs, sources
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.warning(f"Vector search failed, falling back to BM25 only: {e}")
+        return [], []
 
 
 def _bm25_search(query: str, n: int = TOP_K * 3) -> tuple[list, list]:
@@ -208,7 +221,9 @@ def _rerank(query: str, candidates: list[tuple], top_n: int = TOP_K) -> tuple[li
 def _retrieve(query: str) -> tuple[list, list]:
     v_docs, v_srcs = _vector_search(query)
     b_docs, b_srcs = _bm25_search(query)
-    merged         = _rrf([(v_docs, v_srcs), (b_docs, b_srcs)])
+    if not v_docs and not b_docs:
+        raise HTTPException(status_code=503, detail="No results — both vector and keyword search returned empty")
+    merged = _rrf([(v_docs, v_srcs), (b_docs, b_srcs)])
     return _rerank(query, merged)
 
 
@@ -250,28 +265,55 @@ Briefing:"""
 
 # ── LLM generation ────────────────────────────────────────────────────────────
 
+def _groq_error_to_http(e: Exception) -> HTTPException:
+    if isinstance(e, RateLimitError):
+        return HTTPException(status_code=503, detail="LLM rate limit reached — try again shortly")
+    if isinstance(e, APITimeoutError):
+        return HTTPException(status_code=504, detail="LLM request timed out")
+    if isinstance(e, APIConnectionError):
+        return HTTPException(status_code=503, detail="LLM service unreachable")
+    if isinstance(e, APIStatusError):
+        return HTTPException(status_code=502, detail=f"LLM API error: {e.status_code}")
+    return HTTPException(status_code=500, detail="LLM generation failed")
+
+
 def _generate(prompt: str) -> str:
-    response = groq_client.chat.completions.create(
-        model       = CHAT_MODEL,
-        messages    = [{"role": "user", "content": prompt}],
-        temperature = 0.3,
-        max_tokens  = 1024,
-    )
-    return response.choices[0].message.content.strip()
+    try:
+        response = groq_client.chat.completions.create(
+            model       = CHAT_MODEL,
+            messages    = [{"role": "user", "content": prompt}],
+            temperature = 0.3,
+            max_tokens  = 1024,
+        )
+        return response.choices[0].message.content.strip()
+    except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as e:
+        raise _groq_error_to_http(e)
+    except Exception as e:
+        log.error(f"_generate unexpected error: {e}")
+        raise HTTPException(status_code=500, detail="LLM generation failed")
 
 
-def _generate_stream(prompt: str):
-    stream = groq_client.chat.completions.create(
-        model       = CHAT_MODEL,
-        messages    = [{"role": "user", "content": prompt}],
-        temperature = 0.3,
-        max_tokens  = 1024,
-        stream      = True,
-    )
-    for chunk in stream:
-        token = chunk.choices[0].delta.content
-        if token:
-            yield token
+def _generate_stream(prompt: str, out_q: asyncio.Queue, loop: asyncio.AbstractEventLoop):
+    try:
+        stream = groq_client.chat.completions.create(
+            model       = CHAT_MODEL,
+            messages    = [{"role": "user", "content": prompt}],
+            temperature = 0.3,
+            max_tokens  = 1024,
+            stream      = True,
+        )
+        for chunk in stream:
+            token = chunk.choices[0].delta.content
+            if token:
+                loop.call_soon_threadsafe(out_q.put_nowait, ("token", token))
+    except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as e:
+        http_exc = _groq_error_to_http(e)
+        loop.call_soon_threadsafe(out_q.put_nowait, ("error", http_exc.detail))
+    except Exception as e:
+        log.error(f"_generate_stream unexpected error: {e}")
+        loop.call_soon_threadsafe(out_q.put_nowait, ("error", "LLM generation failed"))
+    finally:
+        loop.call_soon_threadsafe(out_q.put_nowait, None)
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -311,10 +353,14 @@ def _sse(data: dict) -> str:
 
 @app.get("/health")
 async def health():
+    try:
+        chunks = db_collection.count() if db_collection else 0
+    except Exception:
+        chunks = -1
     return {
-        "status"    : "ok",
+        "status"    : "ok" if db_collection else "degraded",
         "collection": COLLECTION_NAME,
-        "chunks"    : db_collection.count() if db_collection else 0,
+        "chunks"    : chunks,
     }
 
 
@@ -323,28 +369,36 @@ async def health_deep():
     rag_ok = db_collection is not None
     llm_ok = False
     try:
-        groq_client.chat.completions.create(
-            model       = CHAT_MODEL,
-            messages    = [{"role": "user", "content": "ping"}],
-            max_tokens  = 5,
+        await asyncio.wait_for(
+            asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: groq_client.chat.completions.create(
+                    model=CHAT_MODEL, messages=[{"role": "user", "content": "ping"}], max_tokens=5,
+                )
+            ),
+            timeout=10,
         )
         llm_ok = True
     except Exception:
         pass
     return {
-        "status"    : "ok" if rag_ok and llm_ok else "degraded",
-        "rag"       : rag_ok,
-        "llm"       : llm_ok,
-        "bm25"      : bm25_index is not None,
-        "reranker"  : reranker is not None,
+        "status"  : "ok" if rag_ok and llm_ok else "degraded",
+        "rag"     : rag_ok,
+        "llm"     : llm_ok,
+        "bm25"    : bm25_index is not None,
+        "reranker": reranker is not None,
     }
 
 
 @app.get("/stats")
 async def stats():
+    try:
+        chunks = db_collection.count() if db_collection else 0
+    except Exception:
+        chunks = -1
     return {
         "collection" : COLLECTION_NAME,
-        "chunks"     : db_collection.count() if db_collection else 0,
+        "chunks"     : chunks,
         "bm25_docs"  : len(bm25_docs),
         "reranker"   : reranker is not None,
     }
@@ -352,13 +406,12 @@ async def stats():
 
 @app.post("/chat")
 async def chat(req: ChatRequest, request: Request):
-    client_ip = request.client.host
-    if not _check_rate(client_ip):
+    if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
 
-    loop   = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     chunks, sources = await loop.run_in_executor(executor, _retrieve, req.question)
     history = [m.dict() for m in req.history]
     prompt  = build_prompt(req.question, chunks, sources, history)
@@ -380,45 +433,42 @@ async def chat(req: ChatRequest, request: Request):
 
 @app.post("/chat/stream")
 async def chat_stream(req: ChatRequest, request: Request):
-    client_ip = request.client.host
-    if not _check_rate(client_ip):
+    if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
 
-    loop   = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     chunks, sources = await loop.run_in_executor(executor, _retrieve, req.question)
-    history = [m.dict() for m in req.history]
-    prompt  = build_prompt(req.question, chunks, sources, history)
-
-    unique_sources = list(dict.fromkeys(sources))[:5]
+    history         = [m.dict() for m in req.history]
+    prompt          = build_prompt(req.question, chunks, sources, history)
+    unique_sources  = list(dict.fromkeys(sources))[:5]
 
     async def stream_gen():
         yield _sse({"type": "sources", "sources": unique_sources})
-        queue: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue()
+        loop.run_in_executor(executor, _generate_stream, prompt, q, loop)
 
-        def produce():
+        deadline = loop.time() + REQUEST_TIMEOUT
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                yield _sse({"type": "error", "message": "Generation timed out"})
+                return
             try:
-                for token in _generate_stream(prompt):
-                    loop.call_soon_threadsafe(queue.put_nowait, token)
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, None)
+                item = await asyncio.wait_for(q.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                yield _sse({"type": "error", "message": "Generation timed out"})
+                return
 
-        loop.run_in_executor(executor, produce)
-        try:
-            deadline = asyncio.get_event_loop().time() + REQUEST_TIMEOUT
-            while True:
-                remaining = deadline - asyncio.get_event_loop().time()
-                if remaining <= 0:
-                    yield _sse({"type": "error", "message": "Generation timed out"})
-                    return
-                token = await asyncio.wait_for(queue.get(), timeout=remaining)
-                if token is None:
-                    break
-                yield _sse({"type": "token", "token": token})
-        except asyncio.TimeoutError:
-            yield _sse({"type": "error", "message": "Generation timed out"})
-            return
+            if item is None:
+                break
+            kind, payload = item
+            if kind == "error":
+                yield _sse({"type": "error", "message": payload})
+                return
+            yield _sse({"type": "token", "token": payload})
+
         yield _sse({"type": "done"})
 
     return StreamingResponse(stream_gen(), media_type="text/event-stream",
@@ -427,8 +477,7 @@ async def chat_stream(req: ChatRequest, request: Request):
 
 @app.post("/agent")
 async def agent_chat(req: AgentRequest, request: Request):
-    client_ip = request.client.host
-    if not _check_rate(client_ip):
+    if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
@@ -443,8 +492,11 @@ async def agent_chat(req: AgentRequest, request: Request):
             if event["type"] == "final_answer":
                 final = event
             steps.append(event)
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        log.error(f"Agent error: {e}")
+        raise HTTPException(status_code=500, detail="Agent execution failed")
 
     if final is None:
         raise HTTPException(status_code=500, detail="Agent did not produce an answer")
@@ -458,8 +510,7 @@ async def agent_chat(req: AgentRequest, request: Request):
 
 @app.post("/agent/stream")
 async def agent_stream(req: AgentRequest, request: Request):
-    client_ip = request.client.host
-    if not _check_rate(client_ip):
+    if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
@@ -467,7 +518,7 @@ async def agent_stream(req: AgentRequest, request: Request):
     history = [m.dict() for m in req.history]
 
     async def stream_gen():
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         q    = asyncio.Queue()
 
         def run():
@@ -476,28 +527,32 @@ async def agent_stream(req: AgentRequest, request: Request):
                                        retrieve_fn=_retrieve, lookup_fn=_lookup):
                     loop.call_soon_threadsafe(q.put_nowait, event)
             except Exception as e:
-                loop.call_soon_threadsafe(q.put_nowait, {"type": "error", "content": str(e)})
+                log.error(f"Agent stream error: {e}")
+                loop.call_soon_threadsafe(q.put_nowait, {"type": "error", "content": "Agent execution failed"})
             finally:
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
         loop.run_in_executor(executor, run)
 
-        final_sources = []
+        deadline = loop.time() + AGENT_TIMEOUT
         while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                yield _sse({"type": "error", "message": "Agent timed out"})
+                return
             try:
-                event = await asyncio.wait_for(q.get(), timeout=AGENT_TIMEOUT)
+                event = await asyncio.wait_for(q.get(), timeout=min(remaining, 30))
             except asyncio.TimeoutError:
                 yield _sse({"type": "error", "message": "Agent timed out"})
-                break
+                return
 
             if event is None:
                 yield _sse({"type": "done"})
-                break
+                return
 
             if event["type"] == "final_answer":
-                final_sources = event.get("sources", [])
                 yield _sse({"type": "final_answer", "content": event["content"]})
-                yield _sse({"type": "sources",      "sources": final_sources})
+                yield _sse({"type": "sources",      "sources": event.get("sources", [])})
             elif event["type"] == "answer_token":
                 yield _sse({"type": "token", "token": event["token"]})
             else:
