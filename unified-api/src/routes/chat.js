@@ -1,14 +1,30 @@
 const express = require('express');
+const Joi     = require('joi');
 const router  = express.Router();
 
+const chatSchema = Joi.object({
+  question: Joi.string().trim().min(1).max(500).required(),
+  history : Joi.array().items(Joi.object({
+    role   : Joi.string().valid('user', 'assistant').required(),
+    content: Joi.string().max(9000).required(),
+  })).max(20).default([]),
+  universe: Joi.string().max(50).default('all'),
+});
+
 router.post('/', async (req, res) => {
-  const { question, history = [] } = req.body;
-  if (!question?.trim()) return res.status(400).json({ error: 'Question required' });
+  const { error, value } = chatSchema.validate(req.body, { abortEarly: false, stripUnknown: true });
+  if (error) return res.status(400).json({ error: error.details.map(d => d.message).join('; ') });
+
+  const { question, history, universe } = value;
   try {
-    const result = await req.rag.chat(question, history);
+    const result = await req.rag.chat(question, history, universe);
     res.json(result);
   } catch (err) {
-    res.status(502).json({ error: 'RAG service error', message: err.message });
+    const isOpen = err.message?.includes('open');
+    res.status(isOpen ? 503 : 502).json({
+      error  : isOpen ? 'RAG service unavailable' : 'RAG service error',
+      message: isOpen ? 'Service is temporarily unavailable — try again shortly' : err.message,
+    });
   }
 });
 

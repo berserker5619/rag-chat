@@ -20,6 +20,7 @@ const configs = {
     dbName      : process.env.OTAKUAI_MONGO_DB || 'otakuai',
     ragUrl      : process.env.OTAKUAI_RAG_URL   || 'http://localhost:8000',
     hasUniverses: true,
+    universes   : ['all', 'onepiece', 'naruto', 'bleach', 'aot', 'tokyoghoul', 'deathnote'],
   },
 };
 

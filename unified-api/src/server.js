@@ -8,7 +8,21 @@ const { configs }    = require('./config');
 
 const PORT = process.env.PORT || 3001;
 
+function assertEnv() {
+  if (!process.env.SESSION_SECRET) {
+    console.error('[Startup] SESSION_SECRET env var is not set — refusing to start');
+    process.exit(1);
+  }
+  for (const [appId, cfg] of Object.entries(configs)) {
+    if (cfg.hasUniverses && (!cfg.universes || cfg.universes.length === 0)) {
+      console.error(`[Startup] ${appId} has hasUniverses=true but no universes defined in config`);
+      process.exit(1);
+    }
+  }
+}
+
 async function start() {
+  assertEnv();
   await connectAll(configs);
 
   const server = http.createServer(app);

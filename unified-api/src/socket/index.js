@@ -4,11 +4,22 @@ const { configs }    = require('../config');
 const { getModel }   = require('../config/db');
 const rag            = require('../services/rag');
 
-const VALID_UNIVERSES = new Set(['all', 'onepiece', 'naruto', 'bleach', 'aot', 'tokyoghoul', 'deathnote']);
-
 function resolveUniverse(cfg, raw) {
   if (!cfg.hasUniverses) return null;
-  return VALID_UNIVERSES.has(raw) ? raw : 'all';
+  const valid = new Set(cfg.universes || ['all']);
+  return valid.has(raw) ? raw : 'all';
+}
+
+async function appendWithRetry(ChatSession, appId, userId, question, answer, universe, retries = 2) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      await ChatSession.append(userId, question, answer, universe);
+      return;
+    } catch (err) {
+      if (attempt === retries)
+        console.error(`[Socket][${appId}] Append failed after ${retries + 1} attempts: ${err.message}`);
+    }
+  }
 }
 
 function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
@@ -24,8 +35,8 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
   io.use((socket, next) => authSession(socket.request, socket.request.res || {}, next));
 
   io.on('connection', (socket) => {
-    const userId = socket.request.session?.userId || socket.handshake.auth.deviceId || null;
-    console.log(`[Socket][${appId}] Connected: ${socket.id} | ${userId || 'unknown'}`);
+    const userId = socket.request.session?.userId || null;
+    console.log(`[Socket][${appId}] Connected: ${socket.id} | ${userId || 'guest'}`);
 
     async function handleStream(data, streamFn, label) {
       const requestId = uuidv4().substring(0, 8);
@@ -52,7 +63,7 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
               if (['thought', 'action', 'observation', 'final_answer'].includes(evt.type))
                 socket.emit('step', { type: evt.type, content: evt.content, tool: evt.tool, input: evt.input });
               if (evt.type === 'done') {
-                if (userId && answer) ChatSession.append(userId, trimmed, answer, universe).catch(() => {});
+                if (userId && answer) appendWithRetry(ChatSession, appId, userId, trimmed, answer, universe);
                 socket.emit('done', { requestId });
               }
               if (evt.type === 'error') socket.emit('stream_error', { message: 'Generation failed' });
@@ -63,7 +74,8 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
         stream.on('error', () => socket.emit('stream_error', { message: 'Stream failed' }));
 
       } catch (err) {
-        socket.emit('stream_error', { message: err.message || `${label} failed` });
+        const msg = err.message?.includes('open') ? 'RAG service unavailable — try again shortly' : (err.message || `${label} failed`);
+        socket.emit('stream_error', { message: msg });
       }
     }
 

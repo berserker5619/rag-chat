@@ -1,6 +1,25 @@
-const axios = require('axios');
+const axios          = require('axios');
+const CircuitBreaker = require('opossum');
 
 const clients = {};
+const breakers = {};
+
+const BREAKER_OPTIONS = {
+  errorThresholdPercentage: 50,
+  resetTimeout            : 30000,
+  volumeThreshold         : 3,
+  timeout                 : false,  // axios manages its own timeouts
+};
+
+function getBreaker(ragUrl) {
+  if (breakers[ragUrl]) return breakers[ragUrl];
+  const cb = new CircuitBreaker(fn => fn(), { ...BREAKER_OPTIONS, name: ragUrl });
+  cb.on('open',     () => console.warn(`[RAG][CB] OPEN — ${ragUrl} — fast-failing requests`));
+  cb.on('halfOpen', () => console.log(`[RAG][CB] HALF-OPEN — ${ragUrl} — probing`));
+  cb.on('close',    () => console.log(`[RAG][CB] CLOSED — ${ragUrl} — recovered`));
+  breakers[ragUrl] = cb;
+  return cb;
+}
 
 function getClient(ragUrl) {
   if (clients[ragUrl]) return clients[ragUrl];
@@ -27,30 +46,31 @@ function getClient(ragUrl) {
   return client;
 }
 
-const trim = hist => hist.map(m => ({ role: m.role, content: m.content.slice(0, 9000) }));
+const trim        = hist => hist.map(m => ({ role: m.role, content: m.content.slice(0, 9000) }));
 const withUniverse = (body, u) => u ? { ...body, universe: u } : body;
+const call        = (ragUrl, fn) => getBreaker(ragUrl).fire(fn);
 
 module.exports = {
-  health    : (ragUrl)                    => getClient(ragUrl).get('/health').then(r => r.data),
-  healthDeep: (ragUrl)                    => getClient(ragUrl).get('/health/deep').then(r => r.data),
-  stats     : (ragUrl)                    => getClient(ragUrl).get('/stats').then(r => r.data),
-  chat      : (ragUrl, q, hist, u = null) => getClient(ragUrl).post('/chat', withUniverse({ question: q, history: trim(hist) }, u)).then(r => r.data),
+  health    : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health').then(r => r.data)),
+  healthDeep: (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health/deep').then(r => r.data)),
+  stats     : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/stats').then(r => r.data)),
+  chat      : (ragUrl, q, hist, u = null) => call(ragUrl, () => getClient(ragUrl).post('/chat', withUniverse({ question: q, history: trim(hist) }, u)).then(r => r.data)),
 
-  chatStream: async (ragUrl, q, hist = [], u = null) => {
-    const res = await getClient(ragUrl).post(
-      '/chat/stream',
-      withUniverse({ question: q, history: trim(hist) }, u),
-      { responseType: 'stream', timeout: 120000 }
-    );
-    return res.data;
-  },
+  chatStream: (ragUrl, q, hist = [], u = null) =>
+    call(ragUrl, () =>
+      getClient(ragUrl).post(
+        '/chat/stream',
+        withUniverse({ question: q, history: trim(hist) }, u),
+        { responseType: 'stream', timeout: 120000 }
+      ).then(r => r.data)
+    ),
 
-  agentStream: async (ragUrl, q, hist = [], u = null) => {
-    const res = await getClient(ragUrl).post(
-      '/agent/stream',
-      withUniverse({ question: q, history: trim(hist) }, u),
-      { responseType: 'stream', timeout: 600000 }
-    );
-    return res.data;
-  },
+  agentStream: (ragUrl, q, hist = [], u = null) =>
+    call(ragUrl, () =>
+      getClient(ragUrl).post(
+        '/agent/stream',
+        withUniverse({ question: q, history: trim(hist) }, u),
+        { responseType: 'stream', timeout: 600000 }
+      ).then(r => r.data)
+    ),
 };

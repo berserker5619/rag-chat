@@ -17,7 +17,9 @@ class RequestQueue {
 
   async _run(task) {
     this.active++;
-    if (Date.now() - task.enqueued > this.timeoutMs) {
+    const elapsed   = Date.now() - task.enqueued;
+    const remaining = this.timeoutMs - elapsed;
+    if (remaining <= 0) {
       this.active--; this.rejected++;
       task.reject(new Error('Request timed out in queue'));
       this._next();
@@ -26,7 +28,7 @@ class RequestQueue {
     try {
       const result = await Promise.race([
         task.fn(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('Request timed out')), this.timeoutMs)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Request timed out')), remaining)),
       ]);
       this.processed++;
       task.resolve(result);

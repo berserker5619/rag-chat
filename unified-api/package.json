@@ -18,7 +18,9 @@
     "express-rate-limit": "^7.4.0",
     "express-session": "^1.18.0",
     "helmet": "^7.1.0",
+    "joi": "^18.2.3",
     "mongoose": "^8.6.3",
+    "opossum": "^10.0.0",
     "socket.io": "^4.7.5",
     "uuid": "^10.0.0"
   },

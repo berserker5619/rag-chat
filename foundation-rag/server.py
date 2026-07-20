@@ -57,6 +57,18 @@ def tokenize(text: str) -> list:
     return re.findall(r'\w+', text.lower())
 
 
+async def _cleanup_rate_limiter():
+    while True:
+        await asyncio.sleep(RATE_LIMIT_WINDOW)
+        now = time.time()
+        for ip in list(rate_limiter.keys()):
+            hits = [t for t in rate_limiter[ip] if now - t < RATE_LIMIT_WINDOW]
+            if hits:
+                rate_limiter[ip] = hits
+            else:
+                del rate_limiter[ip]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global db_collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, reranker
@@ -100,6 +112,7 @@ async def lifespan(app: FastAPI):
 
     init_tools(_retrieve, _lookup)
     log.info("Tools initialized")
+    asyncio.create_task(_cleanup_rate_limiter())
     log.info("Foundation server ready")
 
     yield
