@@ -93,11 +93,13 @@ describe('HomePage', () => {
           useValue: mockCtrl(),
         },
         {
-          provide : (await import('@ionic/angular/standalone')).ActionSheetController,
+          // ModalController + ActionSheetController are injected from @ionic/angular
+          // (classic, IonicModule.forRoot()) in the components, so provide THOSE tokens.
+          provide : (await import('@ionic/angular')).ActionSheetController,
           useValue: mockCtrl(),
         },
         {
-          provide : (await import('@ionic/angular/standalone')).ModalController,
+          provide : (await import('@ionic/angular')).ModalController,
           useValue: mockCtrl(),
         },
       ],

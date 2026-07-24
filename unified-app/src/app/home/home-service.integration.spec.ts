@@ -20,8 +20,9 @@ describe('HomePage + ChatService integration', () => {
     jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
     jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {});
 
-    const { ToastController, AlertController, ActionSheetController, ModalController } =
-      await import('@ionic/angular/standalone');
+    const { ToastController, AlertController } = await import('@ionic/angular/standalone');
+    // ModalController + ActionSheetController are injected from @ionic/angular in the components.
+    const { ActionSheetController, ModalController } = await import('@ionic/angular');
     const mockCtrl = () => ({ create: jest.fn().mockResolvedValue({ present: jest.fn() }) });
 
     await TestBed.configureTestingModule({

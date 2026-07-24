@@ -21,7 +21,9 @@ describe('BookmarksPage + ChatService integration', () => {
     jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
     jest.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {});
 
-    const { ModalController, ToastController } = await import('@ionic/angular/standalone');
+    const { ToastController } = await import('@ionic/angular/standalone');
+    // BookmarksPage injects ModalController from @ionic/angular (classic).
+    const { ModalController } = await import('@ionic/angular');
     const mockCtrl = () => ({ create: jest.fn().mockResolvedValue({ present: jest.fn() }) });
 
     await TestBed.configureTestingModule({
