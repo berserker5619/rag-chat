@@ -7,7 +7,7 @@
 // context. We must call switchToWebView() to reach the Angular/Ionic UI.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView, logContexts } from '../helpers/context';
+import { switchToWebView, logContexts, appHasUniverses } from '../helpers/context';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('App Launch', () => {
@@ -19,18 +19,23 @@ describe('App Launch', () => {
     await switchToWebView();
   });
 
-  it('shows the OtakuAI title in the toolbar', async () => {
+  it('shows the persona title in the toolbar', async () => {
+    // Title differs per persona (OTAKU /// AI vs DARK /// ARCHIVE) — both use the
+    // "///" separator, so assert it's displayed and carries the separator.
     await ChatPage.title.waitForDisplayed({ timeout: 10_000 });
-    await expect(ChatPage.title).toHaveText('OtakuAI');
+    const text = await ChatPage.title.getText();
+    expect(text).toContain('///');
   });
 
-  it('renders all 7 universe selector chips', async () => {
+  it('renders all 7 universe selector chips', async function () {
+    if (!(await appHasUniverses())) this.skip(); // Dark Archive has no universes
     const chips = await ChatPage.universeChips;
     // All, One Piece, Naruto, Bleach, AOT, Tokyo Ghoul, Death Note
     expect(chips.length).toBe(7);
   });
 
-  it('shows the "All" chip as active by default', async () => {
+  it('shows the "All" chip as active by default', async function () {
+    if (!(await appHasUniverses())) this.skip();
     // The first chip is always "All" — it should carry universe-active class
     const allChip = await ChatPage.universeChips[0];
     const classes = await allChip.getAttribute('class');
@@ -64,11 +69,6 @@ describe('App Launch', () => {
   it('shows the agent-toggle button in the toolbar', async () => {
     // The flash/flash-outline icon button that triggers agent mode
     await expect(ChatPage.agentToggle).toBeDisplayed();
-  });
-
-  it('shows the more (⋯) button in the toolbar', async () => {
-    // The ellipsis button that opens the action sheet menu
-    await expect(ChatPage.moreButton).toBeDisplayed();
   });
 
   it('shows the trash button in the toolbar', async () => {

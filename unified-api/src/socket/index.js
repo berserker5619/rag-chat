@@ -52,25 +52,41 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
         const history = (sess?.messages || []).slice(-10).map(m => ({ role: m.role, content: m.content }));
         const stream  = await streamFn(trimmed, history, universe);
 
+        // Emit 'done' + persist exactly once. The /chat/stream endpoint sends an
+        // explicit {type:'done'} event; the /agent/stream endpoint does NOT — it
+        // just closes the stream after the final_answer step. Without treating
+        // stream end as completion, agent responses never clear their streaming
+        // state on the client and are never saved to history.
+        let finished = false;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          if (userId && answer) appendWithRetry(ChatSession, appId, userId, trimmed, answer, universe);
+          socket.emit('done', { requestId });
+        };
+
         stream.on('data', chunk => {
           for (const line of chunk.toString().split('\n')) {
             if (!line.startsWith('data: ')) continue;
             try {
               const evt = JSON.parse(line.slice(6));
               if (evt.type === 'sources')      socket.emit('sources', { sources: evt.sources });
-              if (evt.type === 'token')        { answer += evt.token; socket.emit('token', { token: evt.token }); }
+              // Chat stream emits 'token'; agent stream emits 'answer_token' — forward both.
+              if (evt.type === 'token' || evt.type === 'answer_token') {
+                answer += evt.token || '';
+                socket.emit('token', { token: evt.token || '' });
+              }
               if (evt.type === 'final_answer') answer = evt.content || '';
               if (['thought', 'action', 'observation', 'final_answer'].includes(evt.type))
                 socket.emit('step', { type: evt.type, content: evt.content, tool: evt.tool, input: evt.input });
-              if (evt.type === 'done') {
-                if (userId && answer) appendWithRetry(ChatSession, appId, userId, trimmed, answer, universe);
-                socket.emit('done', { requestId });
-              }
+              if (evt.type === 'done') finish();
               if (evt.type === 'error') socket.emit('stream_error', { message: 'Generation failed' });
             } catch { }
           }
         });
 
+        // Agent stream has no 'done' event — its close IS the completion signal.
+        stream.on('end', finish);
         stream.on('error', () => socket.emit('stream_error', { message: 'Stream failed' }));
 
       } catch (err) {

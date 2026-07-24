@@ -19,6 +19,26 @@ import path from 'path';
 // See test/helpers/context.ts for the helper that does this.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── Target app selection ──────────────────────────────────────────────────
+// The same suite runs against either persona. Select with APP_TARGET=darkarchive
+// (default otakuai). Both apps share functionality; OtakuAI additionally has the
+// universe selector, so the universe-only specs are excluded for Dark Archive.
+const APP_TARGET = (process.env.APP_TARGET || 'otakuai').toLowerCase();
+
+const TARGETS: Record<string, { pkg: string; apk: string }> = {
+  otakuai:     { pkg: 'com.otakuai.app',     apk: '../otakuai-debug.apk' },
+  darkarchive: { pkg: 'com.darkarchive.app', apk: '../darkarchive-debug.apk' },
+};
+const TARGET = TARGETS[APP_TARGET] || TARGETS.otakuai;
+
+// Specs that test features OtakuAI has but Dark Archive does not.
+const OTAKUAI_ONLY_SPECS = [
+  './test/specs/04.universe.spec.ts',          // universe selector
+  './test/specs/17.universe-isolation.spec.ts', // per-universe message isolation
+  './test/specs/20.universe-chips.spec.ts',     // universe-aware suggestion chips
+  './test/specs/12.theme-toggle.spec.ts',       // theme toggle (OtakuAI only)
+];
+
 export const config: Options.Testrunner = {
 
   // ── Runner ────────────────────────────────────────────────────────────────
@@ -29,7 +49,8 @@ export const config: Options.Testrunner = {
 
   // ── Test files ────────────────────────────────────────────────────────────
   specs: ['./test/specs/**/*.spec.ts'],
-  exclude: [],
+  // Dark Archive lacks the universe selector + theme toggle — skip those specs.
+  exclude: APP_TARGET === 'darkarchive' ? OTAKUAI_ONLY_SPECS : [],
 
   // ── Only 1 device at a time ───────────────────────────────────────────────
   maxInstances: 1,
@@ -41,12 +62,15 @@ export const config: Options.Testrunner = {
     // UiAutomator2 is the standard Android automation driver for Appium 2
     'appium:automationName': 'UiAutomator2',
 
-    // Path to your debug APK — relative to this config file
-    'appium:app': path.resolve(__dirname, '../otakuai-debug.apk'),
+    // Path to the debug APK for the selected target — relative to this config file
+    'appium:app': path.resolve(__dirname, TARGET.apk),
 
-    // Must match capacitor.config.ts → appId
-    'appium:appPackage' : 'com.otakuai.app',
-    'appium:appActivity': 'io.ionic.starter.MainActivity',
+    // appPackage is the applicationId (differs per target). appActivity is the
+    // launch activity's CLASS — both APKs are built from one Capacitor project
+    // (namespace com.otakuai.app), so the class is com.otakuai.app.MainActivity
+    // for both; only the applicationId is patched at build time.
+    'appium:appPackage' : TARGET.pkg,
+    'appium:appActivity': 'com.otakuai.app.MainActivity',
 
     // false = reinstall app fresh on each run (clean state)
     // true  = keep existing app data (faster but state bleeds between runs)
@@ -95,7 +119,8 @@ export const config: Options.Testrunner = {
   framework: 'mocha',
   mochaOpts: {
     ui     : 'bdd',
-    timeout: 120000, // 2 min per test — AI responses can be slow
+    timeout: 300000, // 5 min per test/hook — agent-mode multi-step responses can
+                     // take a couple of minutes; this is a ceiling, not a delay.
   },
 
   // ── Reporters ─────────────────────────────────────────────────────────────

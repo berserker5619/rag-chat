@@ -51,8 +51,10 @@ describe('Clear Chat', () => {
       return (await ChatPage.userMessages).length > 0;
     }, { timeout: 10_000, timeoutMsg: 'User message did not appear after send' });
 
-    // Wait for any response (success or error — both produce an assistant message)
-    await ChatPage.waitForResponse(30_000, msgCountBeforeSend);
+    // Wait for any response (success or error — both produce an assistant message).
+    // 60s headroom: Dark Archive's foundation-rag (reranker + 467k chunks) answers
+    // in ~30s, too close to a 30s cap.
+    await ChatPage.waitForResponse(60_000, msgCountBeforeSend);
   });
 
   // ── Pre-conditions ────────────────────────────────────────────────────────────
@@ -140,13 +142,12 @@ describe('Clear Chat', () => {
   });
 
   it('welcome message reappears after clearing the chat', async () => {
-    // clearMessages() → showWelcome() fires → assistant bubble reappears.
-    // The tips panel (.tips-panel) is always rendered; the welcome assistant
-    // message is the definitive signal that the app reset correctly.
+    // clearMessages() → addWelcomeMessage() fires → .welcome-card appears (NOT .assistant-message).
+    // The welcome card is a dedicated template branch: <div *ngIf="msg.id === 'welcome'" class="welcome-card">
     await driver.waitUntil(async () => {
-      const welcome    = await $('.assistant-message');
-      const hasWelcome = await welcome.isDisplayed().catch(() => false);
-      return hasWelcome;
-    }, { timeout: 5_000, timeoutMsg: 'Welcome message did not reappear after clear' });
+      const card    = await $('.welcome-card');
+      const visible = await card.isDisplayed().catch(() => false);
+      return visible;
+    }, { timeout: 8_000, timeoutMsg: 'Welcome card did not reappear after clear' });
   });
 });

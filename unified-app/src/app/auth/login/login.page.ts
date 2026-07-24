@@ -1,17 +1,17 @@
 import { Component } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
 import {
   IonContent, IonHeader, IonToolbar, IonTitle, IonButton,
   IonInput, IonItem, IonLabel, IonSpinner, IonText, IonBackButton, IonButtons,
 } from '@ionic/angular/standalone';
+import { NavController } from '@ionic/angular';
 import { AuthService } from '../../services/auth.service';
 
 @Component({
   selector  : 'app-login',
   standalone: true,
   imports   : [
-    FormsModule, RouterLink,
+    FormsModule,
     IonContent, IonHeader, IonToolbar, IonTitle, IonButton,
     IonInput, IonItem, IonLabel, IonSpinner, IonText, IonBackButton, IonButtons,
   ],
@@ -30,12 +30,12 @@ import { AuthService } from '../../services/auth.service';
 
     <ion-item>
       <ion-label position="floating">Email</ion-label>
-      <ion-input type="email" [(ngModel)]="email" autocomplete="email" inputmode="email"></ion-input>
+      <ion-input type="email" [(ngModel)]="email" (ionInput)="error = ''" autocomplete="email" inputmode="email"></ion-input>
     </ion-item>
 
     <ion-item>
       <ion-label position="floating">Password</ion-label>
-      <ion-input type="password" [(ngModel)]="password" autocomplete="current-password"></ion-input>
+      <ion-input type="password" [(ngModel)]="password" (ionInput)="error = ''" autocomplete="current-password"></ion-input>
     </ion-item>
 
     @if (error) {
@@ -48,7 +48,7 @@ import { AuthService } from '../../services/auth.service';
     </ion-button>
 
     <p class="switch-link">
-      Don't have an account? <a routerLink="/register">Register</a>
+      Don't have an account? <a (click)="goRegister()">Register</a>
     </p>
   </div>
 </ion-content>
@@ -88,14 +88,18 @@ export class LoginPage {
   loading  = false;
   error    = '';
 
-  constructor(private auth: AuthService, private router: Router) {}
+  constructor(private auth: AuthService, private navCtrl: NavController) {}
+
+  // navigateForward pushes /register onto Ionic's nav stack so the register
+  // page's ion-back-button renders (routerLink alone leaves no Ionic stack).
+  goRegister() { this.navCtrl.navigateForward('/register'); }
 
   login() {
     this.error = '';
     if (!this.email || !this.password) { this.error = 'Please fill in all fields'; return; }
     this.loading = true;
     this.auth.login(this.email, this.password).subscribe({
-      next : () => this.router.navigate(['/home'], { replaceUrl: true }),
+      next : () => this.navCtrl.navigateRoot('/home', { replaceUrl: true }),
       error: err => { this.error = err.message || 'Login failed'; this.loading = false; },
     });
   }

@@ -10,7 +10,7 @@ export class ChatPage {
   // ── Selectors ───────────────────────────────────────────────────────────────
   // CSS selectors work in the WebView context, just like in a browser.
 
-  get title()           { return $('span.title-text'); }
+  get title()           { return $('.title-text'); }
   get tipsPanel()       { return $('.tips-panel'); }
   get tipsHeader()      { return $('.tips-header'); }
   get messageList()     { return $('.message-list'); }
@@ -18,8 +18,12 @@ export class ChatPage {
   get sendButton()      { return $('.send-button'); }
 
   // Agent mode controls
-  get agentToggle()     { return $('.agent-toggle'); }
+  // XPath targets the ion-button whose icon carries class="icon-agent" (OtakuAI template)
+  get agentToggle()     { return $('//ion-toolbar//ion-button[.//ion-icon[contains(@class,"icon-agent")]]'); }
   get agentBar()        { return $('.agent-bar'); }
+
+  // Theme toggle (OtakuAI only) — match by icon name attribute (class bindings don't survive XPath in Appium WebView)
+  get themeToggle()     { return $('//ion-toolbar//ion-button[.//ion-icon[@name="moon-outline" or @name="sunny-outline"]]'); }
 
   // Character counter — shown when input > 400 chars
   get charCounter()     { return $('.char-counter'); }
@@ -43,6 +47,11 @@ export class ChatPage {
   // Profile icon in toolbar — navigates to /profile (logged in) or /login (guest)
   get profileButton() {
     return $('//ion-toolbar//ion-button[.//ion-icon[@name="person-circle-outline"]]');
+  }
+
+  // Bookmarks icon in toolbar — opens the bookmarks modal (BookmarksPage)
+  get bookmarksButton() {
+    return $('//ion-toolbar//ion-button[.//ion-icon[@name="bookmark-outline"]]');
   }
 
   // Bookmarks modal elements

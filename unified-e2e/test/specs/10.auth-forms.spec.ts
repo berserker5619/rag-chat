@@ -13,7 +13,7 @@
 //   * Passwords don't match         → "Passwords do not match"
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView } from '../helpers/context';
+import { switchToWebView, navigateToHome } from '../helpers/context';
 import ChatPage     from '../pageobjects/ChatPage';
 import LoginPage    from '../pageobjects/LoginPage';
 import RegisterPage from '../pageobjects/RegisterPage';
@@ -28,14 +28,8 @@ async function navigateToLogin() {
 }
 
 async function returnToHome() {
-  try {
-    await driver.back();
-    await driver.pause(500);
-    await driver.back();
-    await driver.pause(500);
-    await driver.back();
-    await driver.pause(500);
-  } catch { /* already on home */ }
+  await driver.executeScript(`window.location.replace('/home');`, []);
+  await driver.pause(2000);
   await (await ChatPage.chatInput).waitForDisplayed({ timeout: 10_000 });
 }
 
@@ -45,6 +39,9 @@ describe('Auth Form Validation', () => {
 
   before(async () => {
     await switchToWebView();
+    await driver.deleteAllCookies();
+    await driver.executeScript(`localStorage.removeItem('authUser');`, []);
+    await navigateToHome();
     await navigateToLogin();
   });
 

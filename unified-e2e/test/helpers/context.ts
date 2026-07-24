@@ -49,3 +49,24 @@ export async function logContexts(): Promise<void> {
   const contexts = await driver.getContexts();
   console.log('[Appium] Available contexts:', contexts);
 }
+
+/**
+ * Navigate to the home page via window.location so each spec starts clean.
+ * Must be called after switchToWebView().
+ */
+export async function navigateToHome(): Promise<void> {
+  await driver.executeScript(`window.location.replace('/home');`, []);
+  await driver.pause(2000);
+}
+
+/**
+ * Whether the running persona has the universe selector (OtakuAI yes, Dark
+ * Archive no). Detected from the DOM so the same spec works against either app.
+ * Universe-specific assertions/tests should skip when this is false.
+ */
+export async function appHasUniverses(): Promise<boolean> {
+  const count = await driver.executeScript(
+    `return document.querySelectorAll('.universe-chip').length;`, []
+  );
+  return Number(count) > 0;
+}

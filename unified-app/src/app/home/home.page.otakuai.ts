@@ -8,19 +8,24 @@ import {
   IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
   IonContent, IonFooter, IonTextarea,
 } from '@ionic/angular/standalone';
+// The app bootstraps via AppModule with classic IonicModule.forRoot(), so these
+// controllers must come from @ionic/angular (the standalone tokens are not
+// provided in this NgModule injector — importing them there throws NG0201).
+import { ModalController, ActionSheetController } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import {
   personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
   chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
   checkmarkCircleOutline, hourglassOutline, documentTextOutline,
   star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
-  send, alertCircleOutline,
+  send, alertCircleOutline, bookmark, bookmarkOutline, ellipsisHorizontalOutline,
 } from 'ionicons/icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { ChatService, Message } from '../services/chat.service';
 import { AuthService } from '../services/auth.service';
 import { ThemeService } from '../services/theme.service';
+import { BookmarksPage } from '../bookmarks/bookmarks.page';
 import { MarkdownPipe } from '../pipes/markdown.pipe';
 import { environment } from '../../environments/environment';
 
@@ -51,6 +56,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   showRecent     = false;
   chipsOpen      = true;
   chunkCount     = 0;
+  sourcesHidden  = false;
   expandedSteps  = new Set<string>();
   selectedUniverse = this.persona.defaultUniverse || 'all';
 
@@ -62,6 +68,8 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     public  themeService: ThemeService,
     private toast       : ToastController,
     private alertCtrl   : AlertController,
+    private modalCtrl   : ModalController,
+    private actionSheet : ActionSheetController,
     private router      : Router,
   ) {
     addIcons({
@@ -69,7 +77,7 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
       chevronUpOutline, chevronDownOutline, bulbOutline, searchOutline,
       checkmarkCircleOutline, hourglassOutline, documentTextOutline,
       star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
-      send, alertCircleOutline,
+      send, alertCircleOutline, bookmark, bookmarkOutline, ellipsisHorizontalOutline,
     });
   }
 
@@ -181,6 +189,26 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   toggleBookmark(msg: Message) {
     this.chatService.toggleBookmark(msg);
     this.showToast(this.chatService.isBookmarked(msg.id) ? 'BOOKMARKED' : 'REMOVED');
+  }
+
+  async openBookmarks() {
+    const modal = await this.modalCtrl.create({ component: BookmarksPage });
+    await modal.present();
+  }
+
+  // ── Sources visibility ─────────────────────────────────────────────────────
+
+  async presentSourcesMenu() {
+    const sheet = await this.actionSheet.create({
+      buttons: [
+        {
+          text   : this.sourcesHidden ? 'Show Sources' : 'Hide Sources',
+          handler: () => { this.sourcesHidden = !this.sourcesHidden; },
+        },
+        { text: 'Cancel', role: 'cancel' },
+      ],
+    });
+    await sheet.present();
   }
 
   // ── Auth ───────────────────────────────────────────────────────────────────

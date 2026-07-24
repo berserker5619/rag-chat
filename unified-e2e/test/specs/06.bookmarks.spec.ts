@@ -15,7 +15,7 @@
 // Ionic modals also render in the WebView — no native context switch needed.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView } from '../helpers/context';
+import { switchToWebView, navigateToHome, appHasUniverses } from '../helpers/context';
 import ChatPage from '../pageobjects/ChatPage';
 
 const BOOKMARK_FIXTURES = [
@@ -39,6 +39,7 @@ describe('Bookmarks', () => {
 
   before(async () => {
     await switchToWebView();
+    await navigateToHome();
 
     // Pre-seed localStorage so ChatService loads 2 bookmarks on restart
     await driver.executeScript(
@@ -47,48 +48,28 @@ describe('Bookmarks', () => {
     );
 
     // Reload so Angular re-bootstraps and picks up the localStorage data
-    await driver.refresh();
-    await driver.pause(2000);
+    await driver.executeScript(`window.location.replace('/home');`, []);
+    await driver.pause(2500);
     await switchToWebView();
+  });
+
+  after(async () => {
+    // Clear the seeded bookmarks AND reload so ChatService's in-memory
+    // bookmarksSubject resets — otherwise the leftover bookmark pollutes later
+    // specs (e.g. 15) that clear localStorage but not the in-memory state.
+    await driver.executeScript(`localStorage.removeItem('bookmarks');`, []);
+    await driver.executeScript(`window.location.replace('/home');`, []);
+    await driver.pause(2000);
   });
 
   // ── Opening the modal ────────────────────────────────────────────────────────
 
-  it('opens the bookmarks modal from the ⋯ menu', async () => {
-    // Click the ellipsis toolbar button — must target ion-button, not the icon inside
-    const moreBtn = await ChatPage.moreButton;
-    await moreBtn.waitForDisplayed({ timeout: 10_000 });
-    await moreBtn.click();
-
-    // Ionic action sheets render in the WebView as <ion-action-sheet>.
-    // Their buttons are in the component's shadow root.
-    const actionSheet = await $('ion-action-sheet');
-    await actionSheet.waitForDisplayed({ timeout: 5_000 });
-
-    // Wait for the action sheet animation to finish and shadow DOM to render
-    await driver.pause(800);
-
-    // Try shadow DOM first, then fall back to scoped / regular DOM
-    await driver.waitUntil(async () => {
-      const clicked = await driver.executeScript(`
-        const sheet = document.querySelector('ion-action-sheet');
-        if (!sheet) return false;
-
-        // Approach 1: shadow DOM (Ionic shadow: true)
-        const shadowBtns = Array.from(sheet.shadowRoot?.querySelectorAll('button') || []);
-        let btn = shadowBtns.find(b => b.textContent.includes('Bookmarks'));
-
-        // Approach 2: scoped / regular DOM
-        if (!btn) {
-          btn = Array.from(document.querySelectorAll('button'))
-                     .find(b => b.textContent.includes('Bookmarks'));
-        }
-
-        if (btn) { btn.click(); return true; }
-        return false;
-      `, []);
-      return clicked === true;
-    }, { timeout: 5_000, interval: 300, timeoutMsg: 'Bookmarks button not found in action sheet' });
+  it('opens the bookmarks modal from the toolbar button', async () => {
+    // OtakuAI exposes bookmarks via a toolbar button that presents BookmarksPage
+    // as an ion-modal (see home.page.otakuai.ts openBookmarks()).
+    const btn = await ChatPage.bookmarksButton;
+    await btn.waitForDisplayed({ timeout: 10_000 });
+    await btn.click();
 
     // Wait for the bookmarks modal to open
     const modal = await $('ion-modal');
@@ -96,12 +77,12 @@ describe('Bookmarks', () => {
   });
 
   it('shows the bookmarks page header', async () => {
-    // Both the home page and the modal have span.title-text — scope to ion-modal
+    // BookmarksPage title is a .title-wrap containing the label "BOOKMARKS"
     const modal  = await $('ion-modal');
-    const header = await modal.$('span.title-text');
+    const header = await modal.$('.title-wrap');
     await header.waitForDisplayed({ timeout: 5_000 });
     const text = await header.getText();
-    expect(text).toContain('Bookmarks');
+    expect(text.toLowerCase()).toContain('bookmark');
   });
 
   it('shows the correct number of bookmarks (2)', async () => {
@@ -113,7 +94,8 @@ describe('Bookmarks', () => {
     expect((await ChatPage.bookmarkCards).length).toBe(2);
   });
 
-  it('each bookmark card shows a universe badge', async () => {
+  it('each bookmark card shows a universe badge', async function () {
+    if (!(await appHasUniverses())) this.skip(); // .bm-universe renders only when persona.hasUniverses
     const badges = await $$('.bm-universe');
     expect(badges.length).toBe(2);
     // Spread into a plain array so Promise.all gets a standard Promise[]

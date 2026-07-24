@@ -1,10 +1,11 @@
 import { Component } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import {
   IonContent, IonHeader, IonToolbar, IonTitle, IonButton,
   IonInput, IonItem, IonLabel, IonSpinner, IonText, IonBackButton, IonButtons,
 } from '@ionic/angular/standalone';
+import { NavController } from '@ionic/angular';
 import { AuthService } from '../../services/auth.service';
 import { environment } from '../../../environments/environment';
 
@@ -103,7 +104,7 @@ export class RegisterPage {
   loading  = false;
   error    = '';
 
-  constructor(private auth: AuthService, private router: Router) {}
+  constructor(private auth: AuthService, private navCtrl: NavController) {}
 
   register() {
     this.error = '';
@@ -121,7 +122,7 @@ export class RegisterPage {
     }
     this.loading = true;
     this.auth.register(this.username, this.email, this.password).subscribe({
-      next : () => this.router.navigate(['/home'], { replaceUrl: true }),
+      next : () => this.navCtrl.navigateRoot('/home', { replaceUrl: true }),
       error: err => { this.error = err.message || 'Registration failed'; this.loading = false; },
     });
   }

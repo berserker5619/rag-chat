@@ -74,6 +74,7 @@ describe('Sources Toggle', () => {
   });
 
   // ── Hide sources ─────────────────────────────────────────────────────────────
+  // OtakuAI exposes a ⋯ toolbar button whose action sheet toggles sources.
 
   it('tapping ⋯ → "Hide Sources" hides the sources section', async () => {
     await ChatPage.waitForToastsDismissed();

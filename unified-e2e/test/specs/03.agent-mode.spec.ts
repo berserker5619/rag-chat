@@ -12,7 +12,7 @@
 // The *ngIf on .agent-bar and placeholder binding react immediately.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView } from '../helpers/context';
+import { switchToWebView, appHasUniverses } from '../helpers/context';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('Agent Mode', () => {
@@ -66,12 +66,15 @@ describe('Agent Mode', () => {
   });
 
   it('placeholder reverts to default when agent mode is off', async () => {
+    // Persona-neutral: after leaving agent mode the placeholder no longer shows
+    // the agent-mode copy ("complex question"). (Default text differs per persona.)
     const input       = await ChatPage.chatInput;
     const placeholder = await input.getAttribute('placeholder');
-    expect(placeholder).toContain('anime & manga');
+    expect(placeholder).not.toContain('complex');
   });
 
-  it('agent mode state persists after switching universe', async () => {
+  it('agent mode state persists after switching universe', async function () {
+    if (!(await appHasUniverses())) this.skip(); // Dark Archive has no universes
     // Turn agent mode on
     const toggle = await ChatPage.agentToggle;
     await toggle.click();
@@ -97,6 +100,6 @@ describe('Agent Mode', () => {
       await toggle.click();
       await driver.pause(300);
     }
-    await ChatPage.selectUniverse('All');
+    if (await appHasUniverses()) await ChatPage.selectUniverse('All');
   });
 });

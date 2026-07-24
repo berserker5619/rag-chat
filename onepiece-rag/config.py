@@ -3,6 +3,14 @@ import os
 EMBEDDING_MODEL = "nomic-embed-text"
 CHAT_MODEL      = "llama-3.3-70b-versatile"
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
+
+# ── LLM backend selection ─────────────────────────────────────────────────────
+# Default is Groq (cloud). Set LLM_BACKEND=ollama to run the chat model locally
+# via Ollama's OpenAI-compatible endpoint — no cloud rate limits (useful for E2E
+# tests / offline dev). Embeddings always run locally via Ollama regardless.
+LLM_BACKEND       = os.environ.get("LLM_BACKEND", "groq").lower()
+OLLAMA_BASE_URL   = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+OLLAMA_CHAT_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.2:3b")
 TOP_K           = 5
 CHUNK_SIZE      = 400
 LOG_FILE        = "index_log.txt"

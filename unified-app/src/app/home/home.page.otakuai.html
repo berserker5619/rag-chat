@@ -23,6 +23,12 @@
           [class.neon-active]="agentMode">
         </ion-icon>
       </ion-button>
+      <ion-button (click)="openBookmarks()" fill="clear">
+        <ion-icon name="bookmark-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
+      <ion-button (click)="presentSourcesMenu()" fill="clear">
+        <ion-icon name="ellipsis-horizontal-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
       <ion-button (click)="clearChat()" fill="clear">
         <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
@@ -201,7 +207,7 @@
             </div>
 
             <!-- Sources -->
-            <div *ngIf="msg.sources?.length && !msg.streaming" class="sources">
+            <div *ngIf="msg.sources?.length && !msg.streaming && !sourcesHidden" class="sources">
               <ion-icon name="library-outline"></ion-icon>
               <span *ngFor="let s of msg.sources" class="source-chip" (click)="copy(s)">{{ s }}</span>
             </div>

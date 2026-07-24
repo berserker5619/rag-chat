@@ -21,9 +21,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, validator
 
-from config import EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, CHROMA_DIR, COLLECTION_NAME, DATA_FILE
+from config import (
+    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
+    LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
+)
 
-groq_client = Groq(api_key=GROQ_API_KEY)
+# Ollama speaks the OpenAI chat-completions API, which mirrors the Groq SDK's
+# `.chat.completions.create(...)`, so this is a drop-in client swap.
+if LLM_BACKEND == "ollama":
+    from openai import OpenAI
+    groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    CHAT_MODEL   = OLLAMA_CHAT_MODEL
+else:
+    groq_client = Groq(api_key=GROQ_API_KEY)
 from tools import init_tools
 from agent import run_agent
 

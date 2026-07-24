@@ -8,11 +8,20 @@ from dotenv import load_dotenv
 load_dotenv()
 from groq import Groq
 
-from config import CHAT_MODEL, GROQ_API_KEY
+from config import (
+    CHAT_MODEL, GROQ_API_KEY,
+    LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
+)
 from tools import call_tool
 from agent_prompt import build_agent_prompt, build_synthesis_prompt
 
-groq_client = Groq(api_key=GROQ_API_KEY)
+# Drop-in OpenAI-compatible client when running the chat model locally (Ollama).
+if LLM_BACKEND == "ollama":
+    from openai import OpenAI
+    groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    CHAT_MODEL   = OLLAMA_CHAT_MODEL
+else:
+    groq_client = Groq(api_key=GROQ_API_KEY)
 log = logging.getLogger("foundation-agent")
 
 MAX_STEPS     = 12

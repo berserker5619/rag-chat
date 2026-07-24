@@ -25,10 +25,19 @@ from pydantic import BaseModel, Field, validator
 
 from config import (
     EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
-    TOP_K, SUPPORTED_UNIVERSES
+    TOP_K, SUPPORTED_UNIVERSES,
+    LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
-groq_client = Groq(api_key=GROQ_API_KEY)
+# The Ollama backend speaks the OpenAI chat-completions API, which mirrors the
+# Groq SDK's `.chat.completions.create(...)` — so the client is a drop-in swap
+# and no call sites below need to change.
+if LLM_BACKEND == "ollama":
+    from openai import OpenAI
+    groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    CHAT_MODEL   = OLLAMA_CHAT_MODEL
+else:
+    groq_client = Groq(api_key=GROQ_API_KEY)
 from tools import init_tools
 from agent import run_agent
 

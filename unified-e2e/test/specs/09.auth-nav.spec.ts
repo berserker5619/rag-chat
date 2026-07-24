@@ -8,7 +8,7 @@
 // No backend required — all assertions are against navigation and UI structure.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { switchToWebView } from '../helpers/context';
+import { switchToWebView, navigateToHome } from '../helpers/context';
 import ChatPage   from '../pageobjects/ChatPage';
 import LoginPage  from '../pageobjects/LoginPage';
 import RegisterPage from '../pageobjects/RegisterPage';
@@ -17,6 +17,9 @@ describe('Auth Navigation (guest)', () => {
 
   before(async () => {
     await switchToWebView();
+    await driver.deleteAllCookies();
+    await driver.executeScript(`localStorage.removeItem('authUser');`, []);
+    await navigateToHome();
   });
 
   after(async () => {
@@ -95,6 +98,8 @@ describe('Auth Navigation (guest)', () => {
   });
 
   it('register page has a back button', async () => {
+    // Login now navigates to /register via NavController.navigateForward, which
+    // pushes it onto Ionic's nav stack so the ion-back-button renders.
     await expect(RegisterPage.backButton).toBeDisplayed();
   });
 

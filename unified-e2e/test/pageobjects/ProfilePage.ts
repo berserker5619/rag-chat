@@ -14,8 +14,8 @@ export class ProfilePage {
   // Favourite universe select
   get universeSelect()     { return $('ion-select'); }
 
-  // Save button — in toolbar end slot, shows "Save" text when not saving
-  get saveButton()  { return $('//ion-buttons[@slot="end"]//ion-button'); }
+  // Save button — scoped to app-profile to avoid matching home-page toolbar buttons
+  get saveButton()  { return $('app-profile ion-buttons[slot="end"] ion-button'); }
 
   // Logout button — danger/outline in the content area
   get logoutButton(){ return $('ion-button.logout-btn'); }
@@ -40,8 +40,10 @@ export class ProfilePage {
        if (!input) return;
        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
        if (setter) setter.call(input, arguments[1]);
-       input.dispatchEvent(new Event('input',  { bubbles: true }));
-       input.dispatchEvent(new Event('change', { bubbles: true }));`,
+       input.dispatchEvent(new Event('input',  { bubbles: true, composed: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+       host.dispatchEvent(new CustomEvent('ionInput',  { bubbles: true, detail: { value: arguments[1] } }));
+       host.dispatchEvent(new CustomEvent('ionChange', { bubbles: true, detail: { value: arguments[1] } }));`,
       [cssSelector, value]
     );
   }
@@ -75,11 +77,13 @@ export class ProfilePage {
   async logout() {
     const btn = await this.logoutButton;
     await btn.waitForDisplayed({ timeout: 5_000 });
+    await btn.scrollIntoView();
+    await driver.pause(300);
     await btn.click();
   }
 
   async waitForPage(timeoutMs = 10_000) {
-    await (await this.logoutButton).waitForDisplayed({ timeout: timeoutMs });
+    await (await this.usernameInputHost).waitForDisplayed({ timeout: timeoutMs });
   }
 }
 

@@ -2,8 +2,11 @@ import { Component, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import {
   IonHeader, IonToolbar, IonTitle, IonButtons, IonButton, IonIcon,
-  IonContent, ModalController, ToastController,
+  IonContent, ToastController,
 } from '@ionic/angular/standalone';
+// App uses classic IonicModule.forRoot() — ModalController must come from
+// @ionic/angular (the standalone token is not provided here → NG0201).
+import { ModalController } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { closeOutline, trashOutline, copyOutline, bookmarkOutline } from 'ionicons/icons';
 import { Clipboard } from '@capacitor/clipboard';
@@ -75,23 +78,26 @@ import { environment } from '../../environments/environment';
 </ion-content>
   `,
   styles: [`
-    .bm-toolbar { --background: #0f0f0f; --border-color: #1f1f1f; border-bottom: 1px solid #1f1f1f; }
-    .title-wrap { display: flex; align-items: center; gap: 8px; font-family: 'Courier New', monospace; font-size: 13px; }
+    /* Theme-driven: uses the app's CSS variables so the modal matches whichever
+       persona/theme is active (OtakuAI light/dark toggle, Dark Archive dark)
+       instead of hardcoded near-black colors. */
+    .bm-toolbar { --background: var(--c-surface, var(--ion-item-background, #12121e)); --border-color: var(--c-border, var(--ion-border-color, #2a2a3a)); border-bottom: 1px solid var(--c-border, var(--ion-border-color, #2a2a3a)); }
+    .title-wrap { display: flex; align-items: center; gap: 8px; font-family: 'Courier New', monospace; font-size: 13px; color: var(--c-text, var(--ion-text-color, #e8e8e8)); }
     .bm-count {
       background: var(--accent); color: #000; font-size: 10px;
       font-weight: 700; padding: 1px 7px; border-radius: 2px;
     }
-    .bm-content { --background: #080808; }
+    .bm-content { --background: var(--c-bg, var(--ion-background-color, #0a0a12)); }
     .bm-empty {
       display: flex; flex-direction: column; align-items: center;
       justify-content: center; height: 60vh; gap: 12px;
-      text-align: center; color: #666;
+      text-align: center; color: var(--c-muted, #8a8a9a);
     }
     .bm-empty-icon { font-size: 48px; color: var(--accent); opacity: 0.3; }
-    .bm-empty p { font-size: 16px; color: #aaa; margin: 0; }
+    .bm-empty p { font-size: 16px; color: var(--c-muted, #8a8a9a); margin: 0; }
     .bm-list { padding: 12px 14px 32px; display: flex; flex-direction: column; gap: 12px; }
     .bm-card {
-      background: #0f0f0f; border: 1px solid #1f1f1f; border-radius: 3px;
+      background: var(--c-surface, var(--ion-item-background, #12121e)); border: 1px solid var(--c-border, var(--ion-border-color, #2a2a3a)); border-radius: 3px;
       padding: 12px 14px 8px; border-left: 2px solid var(--accent-dim);
     }
     .bm-card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
@@ -100,26 +106,26 @@ import { environment } from '../../environments/environment';
       border: 1px solid var(--accent-dim); padding: 1px 8px; border-radius: 2px;
       font-family: 'Courier New', monospace;
     }
-    .bm-date { font-size: 10px; color: #555; font-family: 'Courier New', monospace; }
-    .bm-body { font-size: 13px; line-height: 1.55; color: #e0e0e0; word-break: break-word;
+    .bm-date { font-size: 10px; color: var(--c-muted, #8a8a9a); font-family: 'Courier New', monospace; }
+    .bm-body { font-size: 13px; line-height: 1.55; color: var(--c-text, var(--ion-text-color, #e8e8e8)); word-break: break-word;
       ::ng-deep {
         p { margin: 0 0 6px; }
         p:last-child { margin-bottom: 0; }
-        strong { color: #f0f0f0; }
-        code { background: #151515; border-radius: 2px; padding: 1px 4px; font-size: 12px; color: #00cc66; }
+        strong { color: var(--c-text, var(--ion-text-color, #e8e8e8)); }
+        code { background: var(--c-surface-2, var(--ion-item-background, #1a1a24)); border-radius: 2px; padding: 1px 4px; font-size: 12px; color: var(--accent); }
         ul, ol { padding-left: 16px; margin: 4px 0; }
       }
     }
     .bm-sources { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 8px;
-      ion-icon { font-size: 11px; color: #555; }
+      ion-icon { font-size: 11px; color: var(--c-muted, #8a8a9a); }
     }
     .bm-source-chip {
-      font-size: 10px; color: #666; background: #151515;
-      padding: 1px 6px; border-radius: 2px; border: 1px solid #222;
+      font-size: 10px; color: var(--c-muted, #8a8a9a); background: var(--c-surface-2, var(--ion-item-background, #1a1a24));
+      padding: 1px 6px; border-radius: 2px; border: 1px solid var(--c-border, var(--ion-border-color, #2a2a3a));
       font-family: 'Courier New', monospace;
     }
     .bm-actions { display: flex; justify-content: flex-end; margin-top: 4px;
-      ion-button { --color: #555; --padding-start: 6px; --padding-end: 6px; }
+      ion-button { --color: var(--c-muted, #8a8a9a); --padding-start: 6px; --padding-end: 6px; }
     }
   `],
 })

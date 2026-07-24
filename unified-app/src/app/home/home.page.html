@@ -2,7 +2,7 @@
   <ion-toolbar class="app-toolbar">
 
     <ion-title>
-      <div class="title-wrap">
+      <div class="title-wrap title-text">
         <span class="title-scp">{{ persona.titleParts.pre }}</span>
         <span class="title-sep">{{ persona.titleParts.sep }}</span>
         <span class="title-main">{{ persona.titleParts.main }}</span>
@@ -16,7 +16,13 @@
       </ion-button>
       <ion-button (click)="toggleAgentMode()" fill="clear" class="scan-toggle"
                   [class.scan-active]="agentMode">
-        <ion-icon [name]="agentMode ? 'flash' : 'flash-outline'"></ion-icon>
+        <ion-icon [name]="agentMode ? 'flash' : 'flash-outline'" class="icon-agent"></ion-icon>
+      </ion-button>
+      <ion-button (click)="openBookmarks()" fill="clear">
+        <ion-icon name="bookmark-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
+      <ion-button (click)="presentSourcesMenu()" fill="clear">
+        <ion-icon name="ellipsis-horizontal-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
       <ion-button (click)="clearChat()" fill="clear">
         <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
@@ -48,6 +54,14 @@
     <span class="status-chunks">{{ chunkCount | number }} entries</span>
   </div>
 
+  <!-- Agent-mode bar (shown only in agent mode) -->
+  @if (agentMode) {
+    <div class="agent-bar">
+      <ion-icon name="flash"></ion-icon>
+      <span>Agent Mode — Multi-step reasoning active</span>
+    </div>
+  }
+
   <!-- Offline banner -->
   @if (serverOffline) {
     <div class="offline-banner">
@@ -63,17 +77,17 @@
   <div class="message-list" #messageList (scroll)="onScroll($event)">
 
     <!-- Prompt chips panel -->
-    <div class="chips-panel" [class.chips-expanded]="chipsOpen">
-      <div class="chips-header" (click)="chipsOpen = !chipsOpen">
+    <div class="chips-panel tips-panel" [class.chips-expanded]="chipsOpen">
+      <div class="chips-header tips-header" (click)="chipsOpen = !chipsOpen">
         <span class="chips-header-left">
           <ion-icon name="grid-outline"></ion-icon>
           <span>{{ agentMode ? 'AGENT QUERIES' : 'SAMPLE QUERIES' }}</span>
         </span>
         <ion-icon [name]="chipsOpen ? 'chevron-up-outline' : 'chevron-down-outline'" class="chips-chevron"></ion-icon>
       </div>
-      <div class="chips-body" [class.chips-body-open]="chipsOpen">
+      <div class="chips-body tips-body" [class.chips-body-open]="chipsOpen" [class.tips-body-visible]="chipsOpen">
         @for (chip of activeChips; track chip) {
-          <span class="query-chip" (click)="askChip(chip)">{{ chip }}</span>
+          <span class="query-chip chip" (click)="askChip(chip)">{{ chip }}</span>
         }
       </div>
     </div>
@@ -84,9 +98,9 @@
       <!-- User -->
       @if (msg.role === 'user') {
         <div class="msg-row user-row">
-          <div class="msg user-msg">
+          <div class="msg user-msg user-message">
             <span class="msg-label">&gt; QUERY</span>
-            <p class="msg-text">{{ msg.content }}</p>
+            <p class="msg-text message-text">{{ msg.content }}</p>
             <span class="msg-time">{{ formatTime(msg.timestamp) }}</span>
           </div>
         </div>
@@ -95,7 +109,7 @@
       <!-- Assistant -->
       @if (msg.role === 'assistant') {
         <div class="msg-row assistant-row">
-          <div class="msg assistant-msg" [class.scanning]="msg.streaming" [class.agent-msg]="msg.agentMode">
+          <div class="msg assistant-msg assistant-message" [class.scanning]="msg.streaming" [class.streaming]="msg.streaming" [class.agent-msg]="msg.agentMode">
 
             <!-- Thinking -->
             @if (msg.streaming && !msg.content && !msg.agentSteps?.length) {
@@ -168,26 +182,26 @@
 
             <!-- Content -->
             @if (msg.id === 'welcome') {
-              <div class="welcome-text"><pre class="welcome-pre">{{ msg.content }}</pre></div>
+              <div class="welcome-text welcome-card"><pre class="welcome-pre welcome-body">{{ msg.content }}</pre></div>
             }
             @if (msg.content && msg.id !== 'welcome') {
-              <div class="msg-text agent-answer" [innerHTML]="msg.content | markdown"></div>
+              <div class="msg-text message-text agent-answer" [innerHTML]="msg.content | markdown"></div>
             }
 
             <!-- Sources -->
-            @if (msg.sources?.length && !msg.streaming) {
+            @if (msg.sources?.length && !msg.streaming && !sourcesHidden) {
               <div class="sources">
                 <ion-icon name="document-text-outline"></ion-icon>
                 @for (s of msg.sources; track s) {
-                  <span class="source-tag" (click)="copy(s)" title="Copy">{{ s }}</span>
+                  <span class="source-tag source-chip" (click)="copy(s)" title="Copy">{{ s }}</span>
                 }
               </div>
             }
 
             <!-- Actions -->
             @if (msg.content && !msg.streaming && msg.id !== 'welcome') {
-              <div class="msg-actions">
-                <span class="msg-time">{{ formatTime(msg.timestamp) }}</span>
+              <div class="msg-actions message-actions">
+                <span class="msg-time time">{{ formatTime(msg.timestamp) }}</span>
                 <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)">
                   <ion-icon slot="icon-only"
                     [name]="bookmarkedIds.has(msg.id) ? 'star' : 'star-outline'"
@@ -237,7 +251,7 @@
       <ion-textarea
         #inputField
         [(ngModel)]="question"
-        [placeholder]="agentMode ? 'Agent query...' : 'Enter query...'"
+        [placeholder]="agentMode ? 'Ask a complex question...' : 'Enter query...'"
         [rows]="1"
         [autoGrow]="true"
         [maxlength]="500"
@@ -249,7 +263,7 @@
       </ion-textarea>
 
       @if (showCounter) {
-        <span class="char-count" [class.char-warn]="charCount > 480">{{ charsLeft }}</span>
+        <span class="char-count char-counter" [class.char-warn]="charCount > 480">{{ charsLeft }}</span>
       }
 
       <ion-button
@@ -257,7 +271,7 @@
         [disabled]="!question.trim() || loading"
         fill="solid"
         shape="round"
-        class="transmit-btn"
+        class="transmit-btn send-button"
         [class.transmit-scanning]="agentMode">
         <ion-icon [name]="loading ? 'hourglass-outline' : 'send'" slot="icon-only"></ion-icon>
       </ion-button>

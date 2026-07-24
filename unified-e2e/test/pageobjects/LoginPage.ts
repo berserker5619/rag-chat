@@ -34,8 +34,11 @@ export class LoginPage {
        if (!input) return;
        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
        if (setter) setter.call(input, arguments[1]);
-       input.dispatchEvent(new Event('input',  { bubbles: true }));
-       input.dispatchEvent(new Event('change', { bubbles: true }));`,
+       // composed: true lets the event cross shadow DOM so Angular's (input) handler fires
+       input.dispatchEvent(new Event('input',  { bubbles: true, composed: true }));
+       input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+       // Also dispatch Ionic's custom ionInput event on the host for (ionInput) bindings
+       host.dispatchEvent(new CustomEvent('ionInput', { bubbles: true, detail: { value: arguments[1] } }));`,
       [cssSelector, value]
     );
   }
@@ -56,9 +59,8 @@ export class LoginPage {
   }
 
   async goBack() {
-    const btn = await this.backButton;
-    await btn.waitForDisplayed({ timeout: 5_000 });
-    await btn.click();
+    await driver.executeScript(`window.history.back();`, []);
+    await driver.pause(800);
   }
 
   /** Wait until the login page is visible. */

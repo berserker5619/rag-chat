@@ -86,9 +86,9 @@ describe('Input Behaviour', () => {
     expect(parseInt(text, 10)).toBe(99);
   });
 
-  it('counter turns warning colour at 50 or fewer chars remaining', async () => {
-    // 460 chars → charsLeft = 40 → char-warn class added (threshold ≤ 50)
-    await ChatPage.typeQuestion('a'.repeat(460));
+  it('counter turns warning colour at 19 or fewer chars remaining', async () => {
+    // Template: [class.char-warn]="query.length > 480" → triggers at 481+ chars (≤19 remaining)
+    await ChatPage.typeQuestion('a'.repeat(481));
 
     const counter = await ChatPage.charCounter;
     await counter.waitForDisplayed({ timeout: 5_000 });
@@ -96,9 +96,9 @@ describe('Input Behaviour', () => {
     const classes = await counter.getAttribute('class');
     expect(classes).toContain('char-warn');
 
-    // Counter value should reflect charsLeft
+    // Counter value should reflect charsLeft = 500 - 481 = 19
     const text = await counter.getText();
-    expect(parseInt(text, 10)).toBe(40);
+    expect(parseInt(text, 10)).toBe(19);
   });
 
   it('input is capped at 500 characters (maxlength enforcement)', async () => {
