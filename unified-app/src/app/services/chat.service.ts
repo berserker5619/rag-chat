@@ -5,6 +5,7 @@ import { distinctUntilChanged, map } from 'rxjs/operators';
 import { io, Socket } from 'socket.io-client';
 import { environment } from '../../environments/environment';
 import { AuthService } from './auth.service';
+import { WikiImageService, WikiImage } from './wiki-image.service';
 
 // ── Interfaces ────────────────────────────────────────────────────────────────
 
@@ -23,6 +24,7 @@ export interface Message {
   role       : 'user' | 'assistant';
   content    : string;
   sources    : string[];
+  images     ?: WikiImage[];   // lead images resolved from the source wiki pages
   timestamp  : Date;
   streaming  ?: boolean;
   cached     ?: boolean;
@@ -83,7 +85,11 @@ export class ChatService {
   get currentUniverse(): string { return this.universeSubject.value; }
   get historyLoaded(): boolean { return this.historyLoadedSubject.value; }
 
-  constructor(private http: HttpClient, private authService: AuthService) {
+  constructor(
+    private http: HttpClient,
+    private authService: AuthService,
+    private wikiImages: WikiImageService,
+  ) {
     this.loadDeviceId();
     this.loadPersisted();
     this.initSocket();
@@ -262,6 +268,31 @@ export class ChatService {
     if (key === this.universeSubject.value) this.messagesSubject.next(trimmed);
   }
 
+  /**
+   * Resolve lead images for the answer that just received its sources, then
+   * patch them onto that specific message (by id — the "last" message may have
+   * moved by the time the async lookup returns). Best-effort; failures are
+   * silently ignored so the answer is never blocked on image fetching.
+   */
+  private resolveImages(sources: string[], universe: string | null): void {
+    const key    = this.activeStreamingUniverse;
+    const target = (this.universeMessages.get(key) || []).slice(-1)[0];
+    if (!target) return;
+    const id = target.id;
+    this.wikiImages.resolve(sources, universe).subscribe(images => {
+      if (images.length) this.updateMessageById(key, id, { images });
+    });
+  }
+
+  private updateMessageById(key: string, id: string, update: Partial<Message>): void {
+    const current = [...(this.universeMessages.get(key) || [])];
+    const idx     = current.findIndex(m => m.id === id);
+    if (idx < 0) return;
+    current[idx] = { ...current[idx], ...update };
+    this.universeMessages.set(key, current);
+    if (key === this.universeSubject.value) this.messagesSubject.next(current);
+  }
+
   clearMessages(): void {
     const key = this.getKey();
     this.universeMessages.delete(key);
@@ -333,7 +364,7 @@ export class ChatService {
         const msgs = this.universeMessages.get(this.activeStreamingUniverse) || [];
         this.updateLastMessage({ content: (msgs[msgs.length - 1]?.content || '') + token });
       };
-      const onSources = ({ sources }: any) => this.updateLastMessage({ sources });
+      const onSources = ({ sources }: any) => { this.updateLastMessage({ sources }); this.resolveImages(sources, universe); };
       const onDone    = () => { clearTimeout(timeout); cleanup(); this.updateLastMessage({ streaming: false }); resolve(); };
       const onError   = ({ message }: any) => { clearTimeout(timeout); cleanup(); reject(new Error(message)); };
       const cleanup   = () => {
@@ -359,7 +390,7 @@ export class ChatService {
           content   : step.type === 'final_answer' ? (step.content || '') : last.content,
         });
       };
-      const onSources = ({ sources }: any) => this.updateLastMessage({ sources });
+      const onSources = ({ sources }: any) => { this.updateLastMessage({ sources }); this.resolveImages(sources, universe); };
       const onDone    = () => { clearTimeout(timeout); cleanup(); this.updateLastMessage({ streaming: false }); resolve(); };
       const onError   = ({ message }: any) => { clearTimeout(timeout); cleanup(); reject(new Error(message)); };
       const cleanup   = () => {

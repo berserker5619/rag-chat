@@ -206,6 +206,15 @@
                  [innerHTML]="msg.content | markdown">
             </div>
 
+            <!-- Character images -->
+            <div *ngIf="msg.images?.length && !msg.streaming" class="character-images">
+              <div *ngFor="let img of msg.images" class="character-card" (click)="openLink(img.page)">
+                <img class="character-photo" [src]="img.thumb" [alt]="img.title"
+                     loading="lazy" (error)="onImageError($event)">
+                <span class="character-name">{{ img.title }}</span>
+              </div>
+            </div>
+
             <!-- Sources -->
             <div *ngIf="msg.sources?.length && !msg.streaming && !sourcesHidden" class="sources">
               <ion-icon name="library-outline"></ion-icon>

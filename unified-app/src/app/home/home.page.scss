@@ -474,6 +474,74 @@ $border-red   : #2a0000;
   &:hover { border-color: var(--accent-dim); color: $text; @include neon-accent; }
 }
 
+// ── Case-file images ──────────────────────────────────────────────────────────
+.record-images {
+  display  : flex;
+  flex-wrap: wrap;
+  gap      : 8px;
+  margin   : 12px 0 4px;
+}
+
+.record-card {
+  display      : flex;
+  align-items  : stretch;
+  width        : 100%;
+  max-width    : 320px;
+  background   : $bg-card2;
+  border       : 1px solid $border-red;
+  border-left  : 2px solid var(--accent);
+  border-radius: 2px;
+  overflow     : hidden;
+  cursor       : pointer;
+  transition   : border-color 0.15s, box-shadow 0.15s;
+
+  &:hover {
+    border-color: var(--accent-dim);
+    box-shadow  : 0 0 10px var(--accent-glow), inset 0 0 6px rgba(204,0,0,0.08);
+    .record-photo { filter: grayscale(100%) contrast(1.15) brightness(0.95); }
+  }
+}
+
+.record-photo {
+  width        : 72px;
+  min-width    : 72px;
+  height       : 96px;
+  object-fit   : cover;
+  // Redacted-archive look: desaturated stock with a faint red duotone wash.
+  filter       : grayscale(100%) contrast(1.05) brightness(0.85) sepia(0.25) hue-rotate(-30deg);
+  border-right : 1px solid $border-red;
+}
+
+.record-meta {
+  display        : flex;
+  flex-direction : column;
+  justify-content: center;
+  gap            : 4px;
+  padding        : 8px 10px;
+  min-width      : 0;
+}
+
+.record-tag {
+  align-self   : flex-start;
+  font-family  : $font-mono;
+  font-size    : 8px;
+  letter-spacing: 1px;
+  color        : var(--accent);
+  border       : 1px solid var(--accent-dim);
+  padding      : 0 4px;
+  border-radius: 2px;
+}
+
+.record-title {
+  font-family: $font-mono;
+  font-size  : 12px;
+  font-weight: 700;
+  color      : var(--accent);
+  text-shadow: 0 0 6px var(--accent-glow);
+  line-height: 1.3;
+  word-break : break-word;
+}
+
 // ── Message actions ───────────────────────────────────────────────────────────
 .msg-actions {
   display    : flex;

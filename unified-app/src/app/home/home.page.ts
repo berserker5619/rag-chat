@@ -257,6 +257,14 @@ export class HomePage implements OnInit, OnDestroy {
     try { await Clipboard.write({ string: text }); this.showToast('COPIED'); } catch { }
   }
 
+  openLink(url: string) {
+    if (url) window.open(url, '_blank');
+  }
+
+  onImageError(e: Event) {
+    (e.target as HTMLImageElement)?.closest('.record-card')?.remove();
+  }
+
   trackByMessage(_: number, m: Message) { return m.id; }
 
   formatTime(d: Date): string {

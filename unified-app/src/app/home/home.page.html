@@ -188,6 +188,22 @@
               <div class="msg-text message-text agent-answer" [innerHTML]="msg.content | markdown"></div>
             }
 
+            <!-- Case-file images -->
+            @if (msg.images?.length && !msg.streaming) {
+              <div class="record-images">
+                @for (img of msg.images; track img.title) {
+                  <div class="record-card" (click)="openLink(img.page)">
+                    <img class="record-photo" [src]="img.thumb" [alt]="img.title"
+                         loading="lazy" (error)="onImageError($event)">
+                    <div class="record-meta">
+                      <span class="record-tag">FILE</span>
+                      <span class="record-title">{{ img.title }}</span>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+
             <!-- Sources -->
             @if (msg.sources?.length && !msg.streaming && !sourcesHidden) {
               <div class="sources">
