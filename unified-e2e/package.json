@@ -8,6 +8,7 @@
     "test:chat": "wdio run wdio.conf.ts --spec test/specs/02.chat.spec.ts",
     "test:universe": "wdio run wdio.conf.ts --spec test/specs/03.universe.spec.ts",
     "test:bookmark": "wdio run wdio.conf.ts --spec test/specs/04.bookmark.spec.ts",
+    "demo": "wdio run demo/wdio.demo.conf.ts",
     "appium:install": "appium driver install uiautomator2"
   },
   "devDependencies": {

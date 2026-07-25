@@ -4,7 +4,7 @@ Two AI chat apps sharing a single codebase, single API server, and single ngrok 
 
 | | OtakuAI | Dark Archive |
 |---|---|---|
-| Theme | Anime (7 universes) | Foundation comics |
+| Theme | Anime (6 universes + All) | True crime / dark history |
 | Package | `com.otakuai.app` | `com.darkarchive.app` |
 | RAG | onepiece-rag :8000 | foundation-rag :8001 |
 
@@ -15,6 +15,8 @@ Two AI chat apps sharing a single codebase, single API server, and single ngrok 
 **Chat mode** — pick a universe (or All), ask any question, get an answer grounded in wiki content.
 
 **Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen.
+
+**Also** — source citations under every answer, bookmarks, copy/clear-chat, suggested-query chips, and accounts that sync history across devices.
 
 ```
 User: If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?
@@ -47,7 +49,7 @@ FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
 
 | Layer | Tech |
 |---|---|
-| LLM | Llama 3.3 70B via Groq API |
+| LLM | Llama 3.3 70B via Groq API (default) — or a local Ollama model via `LLM_BACKEND=ollama` |
 | Embeddings | nomic-embed-text via Ollama (local) |
 | Vector DB | ChromaDB — one collection per universe |
 | Keyword search | BM25 (rank-bm25) per universe |
@@ -159,6 +161,15 @@ pip install -r requirements.txt
 echo "GROQ_API_KEY=your_key" > .env
 uvicorn server:app --host 0.0.0.0 --port 8001
 ```
+
+**Run the LLM locally (optional, no Groq rate limits):** set `LLM_BACKEND=ollama` before starting a RAG server. Embeddings always run locally; this also swaps the chat model to Ollama (the OpenAI-compatible endpoint, no code changes).
+
+```powershell
+$env:LLM_BACKEND='ollama'; $env:OLLAMA_CHAT_MODEL='llama3.2:3b'
+python -m uvicorn server:app --host 0.0.0.0 --port 8000
+```
+
+Verify with `curl /health` → `"chat_model":"llama3.2:3b"`. Both `onepiece-rag` and `foundation-rag` support the flag. Unset it (or `=groq`) to revert to Groq.
 
 First run only — scrape and index:
 

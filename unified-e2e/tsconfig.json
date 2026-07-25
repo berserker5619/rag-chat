@@ -8,5 +8,5 @@
     "outDir"          : "./dist",
     "types"           : ["node", "expect-webdriverio", "@wdio/globals", "@wdio/mocha-framework"]
   },
-  "include": ["wdio.conf.ts", "test/**/*.ts"]
+  "include": ["wdio.conf.ts", "test/**/*.ts", "demo/**/*.ts"]
 }

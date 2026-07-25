@@ -64,3 +64,8 @@ unified-app/android/app/release/
 *.log
 .DS_Store
 Thumbs.db
+
+# E2E demo reel — generated recordings & logs (do not commit)
+unified-e2e/demo-recordings/
+unified-e2e/demo/logs/
+unified-e2e/logs/
