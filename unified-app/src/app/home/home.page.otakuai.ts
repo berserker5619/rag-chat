@@ -246,7 +246,9 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   }
 
   onImageError(e: Event) {
-    (e.target as HTMLImageElement)?.closest('.character-card')?.remove();
+    // Hide the card (not remove) — Angular owns the node and would re-render it.
+    const card = (e.target as HTMLImageElement)?.closest('.character-card') as HTMLElement | null;
+    if (card) card.style.display = 'none';
   }
 
   trackById(_: number, m: Message) { return m.id; }

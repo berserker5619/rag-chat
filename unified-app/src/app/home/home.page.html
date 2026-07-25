@@ -194,7 +194,7 @@
                 @for (img of msg.images; track img.title) {
                   <div class="record-card" (click)="openLink(img.page)">
                     <img class="record-photo" [src]="img.thumb" [alt]="img.title"
-                         loading="lazy" (error)="onImageError($event)">
+                         loading="lazy" referrerpolicy="no-referrer" (error)="onImageError($event)">
                     <div class="record-meta">
                       <span class="record-tag">FILE</span>
                       <span class="record-title">{{ img.title }}</span>
