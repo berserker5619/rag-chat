@@ -32,12 +32,17 @@ from config import (
 # The Ollama backend speaks the OpenAI chat-completions API, which mirrors the
 # Groq SDK's `.chat.completions.create(...)` — so the client is a drop-in swap
 # and no call sites below need to change.
+from openai import OpenAI
 if LLM_BACKEND == "ollama":
-    from openai import OpenAI
     groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
     CHAT_MODEL   = OLLAMA_CHAT_MODEL
+    _fallback_client = None          # already local — nothing to fall back to
+    _FALLBACK_MODEL  = None
 else:
     groq_client = Groq(api_key=GROQ_API_KEY)
+    # Local model that serves requests when Groq rate-limits (429).
+    _fallback_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    _FALLBACK_MODEL  = OLLAMA_CHAT_MODEL
 from tools import init_tools
 from agent import run_agent
 
@@ -592,44 +597,51 @@ Question: {question}
 
 Answer:"""
 
-# ── Groq helpers with rate-limit retry ───────────────────────────────────────
+# ── Generation with Groq → local fallback ─────────────────────────────────────
+# Primary is Groq (fast, high quality). On a 429 rate limit we retry once
+# briefly, then fall back to the local Ollama model so the request still
+# completes instead of failing or waiting out a long backoff.
 
-def _groq_retry(fn, retries: int = 3, base_wait: float = 20.0):
-    """Call fn(); on 429 RateLimitError wait and retry up to `retries` times."""
+def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
     import groq as _groq
     for attempt in range(retries + 1):
         try:
-            return fn()
-        except _groq.RateLimitError as e:
-            if attempt == retries:
-                raise
-            wait = base_wait * (2 ** attempt)
-            log.warning(f"Groq rate-limited — waiting {wait:.0f}s (attempt {attempt+1}/{retries})")
-            time.sleep(wait)
+            return primary()
+        except _groq.RateLimitError:
+            if attempt < retries:
+                log.warning(f"Groq rate-limited — retrying in {wait:.0f}s")
+                time.sleep(wait)
+                continue
+            if fallback is not None:
+                log.warning(f"Groq rate limit persisted — falling back to local model ({_FALLBACK_MODEL})")
+                return fallback()
+            raise
 
 def _generate(prompt: str) -> dict:
-    def call():
-        response = groq_client.chat.completions.create(
-            model=CHAT_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-            top_p=0.9,
-            max_tokens=2048,
-        )
-        return {"response": response.choices[0].message.content}
-    return _groq_retry(call)
+    messages = [{"role": "user", "content": prompt}]
+    def primary():
+        r = groq_client.chat.completions.create(
+            model=CHAT_MODEL, messages=messages,
+            temperature=0.3, top_p=0.9, max_tokens=2048)
+        return {"response": r.choices[0].message.content}
+    def fallback():
+        r = _fallback_client.chat.completions.create(
+            model=_FALLBACK_MODEL, messages=messages,
+            temperature=0.3, top_p=0.9, max_tokens=2048)
+        return {"response": r.choices[0].message.content}
+    return _with_fallback(primary, fallback if _fallback_client else None)
 
 def _generate_stream(prompt: str):
-    def call():
+    messages = [{"role": "user", "content": prompt}]
+    def primary():
         return groq_client.chat.completions.create(
-            model=CHAT_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-            top_p=0.9,
-            max_tokens=2048,
-            stream=True,
-        )
-    return _groq_retry(call)
+            model=CHAT_MODEL, messages=messages,
+            temperature=0.3, top_p=0.9, max_tokens=2048, stream=True)
+    def fallback():
+        return _fallback_client.chat.completions.create(
+            model=_FALLBACK_MODEL, messages=messages,
+            temperature=0.3, top_p=0.9, max_tokens=2048, stream=True)
+    return _with_fallback(primary, fallback if _fallback_client else None)
 
 # ── Middleware ────────────────────────────────────────────────────────────────
 

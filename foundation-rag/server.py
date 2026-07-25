@@ -28,12 +28,17 @@ from config import (
 
 # Ollama speaks the OpenAI chat-completions API, which mirrors the Groq SDK's
 # `.chat.completions.create(...)`, so this is a drop-in client swap.
+from openai import OpenAI
 if LLM_BACKEND == "ollama":
-    from openai import OpenAI
     groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
     CHAT_MODEL   = OLLAMA_CHAT_MODEL
+    _fallback_client = None          # already local — nothing to fall back to
+    _FALLBACK_MODEL  = None
 else:
     groq_client = Groq(api_key=GROQ_API_KEY)
+    # Local model that serves requests when Groq rate-limits (429).
+    _fallback_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    _FALLBACK_MODEL  = OLLAMA_CHAT_MODEL
 from tools import init_tools
 from agent import run_agent
 
@@ -339,15 +344,19 @@ def _groq_error_to_http(e: Exception) -> HTTPException:
 
 
 def _generate(prompt: str) -> str:
+    messages = [{"role": "user", "content": prompt}]
     try:
         response = groq_client.chat.completions.create(
-            model       = CHAT_MODEL,
-            messages    = [{"role": "user", "content": prompt}],
-            temperature = 0.3,
-            max_tokens  = 1024,
-        )
+            model=CHAT_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
         return response.choices[0].message.content.strip()
-    except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as e:
+    except RateLimitError as e:
+        if _fallback_client is not None:
+            log.warning(f"Groq rate-limited — falling back to local model ({_FALLBACK_MODEL})")
+            response = _fallback_client.chat.completions.create(
+                model=_FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
+            return response.choices[0].message.content.strip()
+        raise _groq_error_to_http(e)
+    except (APITimeoutError, APIConnectionError, APIStatusError) as e:
         raise _groq_error_to_http(e)
     except Exception as e:
         log.error(f"_generate unexpected error: {e}")
@@ -355,14 +364,20 @@ def _generate(prompt: str) -> str:
 
 
 def _generate_stream(prompt: str, out_q: asyncio.Queue, loop: asyncio.AbstractEventLoop):
+    messages = [{"role": "user", "content": prompt}]
+
+    def _open_stream(client, model):
+        return client.chat.completions.create(
+            model=model, messages=messages, temperature=0.3, max_tokens=1024, stream=True)
+
     try:
-        stream = groq_client.chat.completions.create(
-            model       = CHAT_MODEL,
-            messages    = [{"role": "user", "content": prompt}],
-            temperature = 0.3,
-            max_tokens  = 1024,
-            stream      = True,
-        )
+        try:
+            stream = _open_stream(groq_client, CHAT_MODEL)
+        except RateLimitError:
+            if _fallback_client is None:
+                raise
+            log.warning(f"Groq rate-limited — streaming from local model ({_FALLBACK_MODEL})")
+            stream = _open_stream(_fallback_client, _FALLBACK_MODEL)
         for chunk in stream:
             token = chunk.choices[0].delta.content
             if token:

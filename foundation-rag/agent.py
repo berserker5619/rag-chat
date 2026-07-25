@@ -16,12 +16,17 @@ from tools import call_tool
 from agent_prompt import build_agent_prompt, build_synthesis_prompt
 
 # Drop-in OpenAI-compatible client when running the chat model locally (Ollama).
+from openai import OpenAI
 if LLM_BACKEND == "ollama":
-    from openai import OpenAI
     groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
     CHAT_MODEL   = OLLAMA_CHAT_MODEL
+    _fallback_client = None          # already local — nothing to fall back to
+    _FALLBACK_MODEL  = None
 else:
     groq_client = Groq(api_key=GROQ_API_KEY)
+    # Local model that serves agent steps when Groq rate-limits (429).
+    _fallback_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+    _FALLBACK_MODEL  = OLLAMA_CHAT_MODEL
 log = logging.getLogger("foundation-agent")
 
 MAX_STEPS     = 12
@@ -43,46 +48,50 @@ def _max_searches(question: str) -> int:
     return 1
 
 
-def _groq_retry(fn, retries: int = 3, base_wait: float = 10.0, on_retry=None):
+def _with_fallback(primary, fallback, on_retry=None, retries: int = 1, wait: float = 5.0):
+    """Try Groq; retry once on 429, then fall back to the local model."""
     import groq as _groq, time as _time
     for attempt in range(retries + 1):
         try:
-            return fn()
+            return primary()
         except _groq.RateLimitError:
-            if attempt == retries:
-                raise
-            wait = int(base_wait * (2 ** attempt))
-            log.warning(f"Groq rate-limited — waiting {wait}s")
-            if on_retry:
-                on_retry(wait)
-            _time.sleep(wait)
+            if attempt < retries:
+                log.warning(f"Groq rate-limited — retrying in {wait:.0f}s")
+                if on_retry:
+                    on_retry(int(wait))
+                _time.sleep(wait)
+                continue
+            if fallback is not None:
+                log.warning(f"Groq rate limit persisted — falling back to local model ({_FALLBACK_MODEL})")
+                return fallback()
+            raise
 
 
 def _llm(prompt: str, on_retry=None) -> str:
-    def call():
+    messages = [{"role": "user", "content": prompt}]
+    def primary():
         return groq_client.chat.completions.create(
-            model       = CHAT_MODEL,
-            messages    = [{"role": "user", "content": prompt}],
-            temperature = 0.2,
-            top_p       = 0.9,
-            max_tokens  = 2048,
-            stop        = ["OBSERVATION:"],
-        )
-    response = _groq_retry(call, on_retry=on_retry)
+            model=CHAT_MODEL, messages=messages,
+            temperature=0.2, top_p=0.9, max_tokens=2048, stop=["OBSERVATION:"])
+    def fallback():
+        return _fallback_client.chat.completions.create(
+            model=_FALLBACK_MODEL, messages=messages,
+            temperature=0.2, top_p=0.9, max_tokens=2048, stop=["OBSERVATION:"])
+    response = _with_fallback(primary, fallback if _fallback_client else None, on_retry=on_retry)
     return response.choices[0].message.content.strip()
 
 
 def _llm_stream(prompt: str, on_retry=None):
-    def call():
+    messages = [{"role": "user", "content": prompt}]
+    def primary():
         return groq_client.chat.completions.create(
-            model       = CHAT_MODEL,
-            messages    = [{"role": "user", "content": prompt}],
-            temperature = 0.2,
-            top_p       = 0.9,
-            max_tokens  = 2048,
-            stream      = True,
-        )
-    stream = _groq_retry(call, on_retry=on_retry)
+            model=CHAT_MODEL, messages=messages,
+            temperature=0.2, top_p=0.9, max_tokens=2048, stream=True)
+    def fallback():
+        return _fallback_client.chat.completions.create(
+            model=_FALLBACK_MODEL, messages=messages,
+            temperature=0.2, top_p=0.9, max_tokens=2048, stream=True)
+    stream = _with_fallback(primary, fallback if _fallback_client else None, on_retry=on_retry)
     for chunk in stream:
         token = chunk.choices[0].delta.content
         if token:
