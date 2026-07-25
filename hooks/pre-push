@@ -39,6 +39,9 @@ run_suite "Express  (unified-api)" \
 run_suite "Python   (foundation-rag)" \
     bash -c "cd '${ROOT}/foundation-rag' && python -m pytest -q"
 
+run_suite "Python   (onepiece-rag)" \
+    bash -c "cd '${ROOT}/onepiece-rag'   && python -m pytest -q"
+
 echo ""
 divider
 if [ "$FAIL" -ne 0 ]; then
