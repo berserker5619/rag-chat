@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, validator
 
 from config import (
     EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
-    TOP_K, SUPPORTED_UNIVERSES,
+    TOP_K, RERANK_POOL, SUPPORTED_UNIVERSES,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
@@ -273,7 +273,7 @@ class HealthResponse(BaseModel):
 # ── Per-universe hybrid retrieval ─────────────────────────────────────────────
 
 def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
-    candidates = TOP_K * 3
+    candidates = RERANK_POOL
     collection   = ud["collection"]
     bm25_index   = ud["bm25_index"]
     bm25_docs    = ud["bm25_docs"]
@@ -311,7 +311,9 @@ def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
             id2doc[doc_id] = doc
             id2src[doc_id] = src
 
-    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K]
+    # Keep a wide pool for the cross-encoder — reranking only helps if it sees
+    # more candidates than we ultimately want. Cut to TOP_K AFTER reranking.
+    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:RERANK_POOL]
     final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
     final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
@@ -322,12 +324,14 @@ def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
                         key=lambda x: x[0], reverse=True)[:TOP_K]
         final_chunks  = [r[1] for r in ranked]
         final_sources = [r[2] for r in ranked]
+    else:
+        final_chunks, final_sources = final_chunks[:TOP_K], final_sources[:TOP_K]
 
     return final_chunks, final_sources
 
 
 def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
-    candidates = TOP_K * 3
+    candidates = RERANK_POOL
     # For short names (≤3 chars) the bare name is too noisy for BM25; pad with context
     base_name      = name.split()[0] if name else name
     if len(base_name) <= 3:
@@ -367,7 +371,7 @@ def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
                 id2doc[doc_id] = bm25_docs[i]
                 id2src[doc_id] = bm25_sources[i]
 
-    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K * 2]
+    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:RERANK_POOL]
     final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
     final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
@@ -378,6 +382,8 @@ def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
                         key=lambda x: x[0], reverse=True)[:TOP_K]
         final_chunks  = [r[1] for r in ranked]
         final_sources = [r[2] for r in ranked]
+    else:
+        final_chunks, final_sources = final_chunks[:TOP_K], final_sources[:TOP_K]
 
     return final_chunks, final_sources
 
@@ -424,6 +430,63 @@ def _retrieve(question: str, universe: str = "all") -> tuple[list, list]:
 
     chunks, sources = _merge_rrf(results)
     log.info(f"Retrieve [all]: {len(universes)} universes → {len(chunks)} chunks")
+    return chunks, sources
+
+
+# ── Multi-entity query decomposition ──────────────────────────────────────────
+# A single embedding for "Compare L, Urahara and Shikamaru vs Light Yagami" is
+# spread across four characters and retrieves poorly for each. Detect comparison
+# queries, retrieve per entity, and union so every entity gets its own context.
+
+_COMPARE_RE = re.compile(
+    r'\b(vs\.?|versus|compare|outsmart|out-?think|stronger|smarter|'
+    r'who would win|better than|beat|match up|against)\b', re.I)
+
+def _extract_entities(question: str) -> list[str]:
+    """Pull capitalized proper-noun phrases (e.g. 'Light Yagami', 'Urahara')."""
+    raw  = re.findall(r'\b([A-Z][a-zA-Z.\-]+(?:\s+[A-Z][a-zA-Z.\-]+)*)\b', question)
+    stop = {"Compare", "Who", "What", "Which", "How", "The", "Is", "Are",
+            "If", "Would", "Could", "Does", "Can", "Why", "When"}
+    ents: list[str] = []
+    for r in raw:
+        parts = r.split()
+        while parts and parts[0] in stop:
+            parts = parts[1:]
+        cand = " ".join(parts).strip()
+        if len(cand) >= 3 and cand not in ents:
+            ents.append(cand)
+    return ents[:4]
+
+def _decompose(question: str) -> list[str]:
+    """Return [original] normally, or [original, entity1, entity2, ...] for comparisons."""
+    if not _COMPARE_RE.search(question):
+        return [question]
+    ents = _extract_entities(question)
+    return [question] + ents if len(ents) >= 2 else [question]
+
+def _retrieve_decomposed(question: str, universe: str = "all") -> tuple[list, list]:
+    subqs = _decompose(question)
+    if len(subqs) == 1:
+        return _retrieve(question, universe)
+
+    chunks: list = []
+    sources: list = []
+    seen: set = set()
+    for i, sq in enumerate(subqs):
+        try:
+            c, s = _retrieve(sq, universe)
+        except Exception as e:
+            log.warning(f"Decomposed retrieve failed for '{sq}': {e}")
+            continue
+        take = TOP_K if i == 0 else max(2, TOP_K // 2)   # entities get a guaranteed slice
+        for chunk, src in list(zip(c, s))[:take]:
+            key = chunk[:120]
+            if key not in seen:
+                seen.add(key)
+                chunks.append(chunk)
+                sources.append(src)
+    chunks, sources = chunks[:TOP_K * 2], sources[:TOP_K * 2]
+    log.info(f"Decomposed '{question[:50]}' → {len(subqs)-1} entities, {len(chunks)} chunks")
     return chunks, sources
 
 
@@ -513,11 +576,14 @@ def build_prompt(question: str, chunks: list, sources: list,
         history_text += "\n".join([f"{m.role}: {m.content}" for m in history[-MAX_HISTORY_LENGTH:]])
         history_text += "\n"
 
-    return f"""You are an expert on {subject}.
-Answer questions based ONLY on the context provided below.
-If the answer is not explicitly stated but can be clearly inferred from the context, provide the inferred answer.
-Only say "I don't have enough information" if the context contains absolutely no relevant information.
-Be detailed and accurate. Use character names, arc names, and specific details.
+    return f"""You are an expert on {subject} — fictional anime/manga works. These are stories; discuss characters, powers, and events freely and in depth.
+
+Ground your answer ONLY in the context below. You may state conclusions that clearly follow from it, but never invent facts that aren't supported. Only say "I don't have enough information on that" if the context is genuinely irrelevant.
+
+Guidelines:
+- Be detailed and specific: use character names, arc names, techniques, and concrete events.
+- If the question compares or lists multiple characters, address EACH one explicitly, then give a verdict.
+- Weave in the source names naturally; don't pad or repeat the question.
 {history_text}
 Context:
 {context}
@@ -670,7 +736,7 @@ async def chat(request: ChatRequest, req: Request):
     loop = asyncio.get_running_loop()
     try:
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
+            loop.run_in_executor(executor, lambda: _retrieve_decomposed(question, universe)),
             timeout=REQUEST_TIMEOUT
         )
         prompt   = build_prompt(question, chunks, sources, request.history, universe)
@@ -714,8 +780,8 @@ async def chat_stream(request: ChatRequest, req: Request):
     loop = asyncio.get_running_loop()
     try:
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve(question, universe)),
-            timeout=30
+            loop.run_in_executor(executor, lambda: _retrieve_decomposed(question, universe)),
+            timeout=45
         )
     except asyncio.TimeoutError:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,

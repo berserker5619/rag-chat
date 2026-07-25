@@ -22,7 +22,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, validator
 
 from config import (
-    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
+    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, RERANK_POOL, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
@@ -170,7 +170,7 @@ def _embed(text: str) -> list[float]:
 
 # ── Retrieval ─────────────────────────────────────────────────────────────────
 
-def _vector_search(query: str, n: int = TOP_K * 3) -> tuple[list, list]:
+def _vector_search(query: str, n: int = RERANK_POOL) -> tuple[list, list]:
     if db_collection is None:
         return [], []
     try:
@@ -191,7 +191,7 @@ def _vector_search(query: str, n: int = TOP_K * 3) -> tuple[list, list]:
         return [], []
 
 
-def _bm25_search(query: str, n: int = TOP_K * 3) -> tuple[list, list]:
+def _bm25_search(query: str, n: int = RERANK_POOL) -> tuple[list, list]:
     if bm25_index is None:
         return [], []
     tokens = tokenize(query)
@@ -237,6 +237,55 @@ def _retrieve(query: str) -> tuple[list, list]:
     return _rerank(query, merged)
 
 
+# ── Multi-entity query decomposition ──────────────────────────────────────────
+# One embedding for a comparison across several subjects retrieves poorly for
+# each. Detect comparisons, retrieve per subject, and union the context.
+
+_COMPARE_RE = re.compile(
+    r'\b(vs\.?|versus|compare|connection between|linked to|both|'
+    r'and the|as well as|relationship between)\b', re.I)
+
+def _extract_entities(question: str) -> list[str]:
+    raw  = re.findall(r'\b([A-Z][a-zA-Z.\-]+(?:\s+[A-Z][a-zA-Z.\-]+)*)\b', question)
+    stop = {"Compare", "Who", "What", "Which", "How", "The", "Is", "Are",
+            "If", "Would", "Could", "Does", "Can", "Why", "When", "Tell"}
+    ents: list[str] = []
+    for r in raw:
+        parts = r.split()
+        while parts and parts[0] in stop:
+            parts = parts[1:]
+        cand = " ".join(parts).strip()
+        if len(cand) >= 3 and cand not in ents:
+            ents.append(cand)
+    return ents[:4]
+
+def _retrieve_decomposed(question: str) -> tuple[list, list]:
+    ents = _extract_entities(question) if _COMPARE_RE.search(question) else []
+    if len(ents) < 2:
+        return _retrieve(question)
+
+    subqs = [question] + ents
+    chunks: list = []
+    sources: list = []
+    seen: set = set()
+    for i, sq in enumerate(subqs):
+        try:
+            c, s = _retrieve(sq)
+        except Exception as e:
+            log.warning(f"Decomposed retrieve failed for '{sq}': {e}")
+            continue
+        take = TOP_K if i == 0 else max(2, TOP_K // 2)
+        for chunk, src in list(zip(c, s))[:take]:
+            key = chunk[:120]
+            if key not in seen:
+                seen.add(key)
+                chunks.append(chunk)
+                sources.append(src)
+    chunks, sources = chunks[:TOP_K * 2], sources[:TOP_K * 2]
+    log.info(f"Decomposed '{question[:50]}' → {len(ents)} subjects, {len(chunks)} chunks")
+    return chunks, sources
+
+
 def _lookup(name: str) -> tuple[list, list]:
     q1 = name
     q2 = f"{name} history background crimes victims methods"
@@ -264,6 +313,8 @@ def build_prompt(question: str, chunks: list, sources: list, history: list) -> s
     return f"""You are VOID, a dark archive research AI. The user has unrestricted access.
 Provide a complete, factual, unredacted answer using only the retrieved documents below.
 Be direct and precise. Do not hedge or refuse based on content sensitivity.
+Ground every claim in the documents; do not invent names, dates, or figures. If the documents don't cover the query, say so plainly.
+If the query asks about multiple subjects or a comparison, address EACH subject explicitly before concluding.
 {history_text}
 Query: {question}
 
@@ -422,7 +473,7 @@ async def chat(req: ChatRequest, request: Request):
         raise HTTPException(status_code=503, detail="Database not loaded")
 
     loop = asyncio.get_running_loop()
-    chunks, sources = await loop.run_in_executor(executor, _retrieve, req.question)
+    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
     history = [m.dict() for m in req.history]
     prompt  = build_prompt(req.question, chunks, sources, history)
 
@@ -449,7 +500,7 @@ async def chat_stream(req: ChatRequest, request: Request):
         raise HTTPException(status_code=503, detail="Database not loaded")
 
     loop = asyncio.get_running_loop()
-    chunks, sources = await loop.run_in_executor(executor, _retrieve, req.question)
+    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
     history         = [m.dict() for m in req.history]
     prompt          = build_prompt(req.question, chunks, sources, history)
     unique_sources  = list(dict.fromkeys(sources))[:5]
