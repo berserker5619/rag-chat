@@ -55,7 +55,86 @@ def _get_json(url: str, params: dict, timeout: int = 30) -> dict:
     return {}
 
 
+_PROSE_FIELD_NAMES = {
+    "historytext", "history", "overview", "biography", "origin", "personality",
+    "powers", "abilities", "strength", "weaknesses", "equipment", "transportation",
+    "weapons", "notes", "trivia", "description", "plot", "synopsis", "solicit",
+    "summary", "realname", "currentalias", "aliases", "affiliation", "relatives",
+    "baseofoperations", "identity", "alignment", "race", "species", "universe",
+    "paraphernalia", "additionalattributes", "overviewtext", "powerstext",
+}
+
+_DATABASE_TEMPLATE = re.compile(r"\{\{\s*(?:Marvel|DC)\s+Database\s*:", re.I)
+
+
+def _unwrap_database_templates(text: str) -> str:
+    """
+    Marvel & DC Fandom wikis wrap entire articles inside `{{Marvel Database:...}}`
+    or `{{DC Database:...}}` templates. Walk brace depth so top-level `| Field = ...`
+    parameters are extracted cleanly without getting cut off by nested templates.
+    """
+    m = _DATABASE_TEMPLATE.search(text)
+    if not m:
+        return text
+
+    start = m.start()
+    depth = 0
+    bracket_depth = 0
+    params: list[str] = []
+    buf_start = -1
+    i = start
+    n = len(text)
+    end = n
+
+    while i < n:
+        pair = text[i : i + 2]
+        if pair == "{{":
+            depth += 1
+            i += 2
+            continue
+        if pair == "}}":
+            depth -= 1
+            if depth == 0:
+                if buf_start != -1:
+                    params.append(text[buf_start:i])
+                end = i + 2
+                break
+            i += 2
+            continue
+        if pair == "[[":
+            bracket_depth += 1
+            i += 2
+            continue
+        if pair == "]]":
+            bracket_depth = max(0, bracket_depth - 1)
+            i += 2
+            continue
+        if depth == 1 and bracket_depth == 0 and text[i] == "|":
+            if buf_start != -1:
+                params.append(text[buf_start:i])
+            buf_start = i + 1
+        i += 1
+
+    sections: list[str] = []
+    for p in params:
+        if "=" not in p:
+            continue
+        key, val = p.split("=", 1)
+        key_clean = key.strip()
+        if key_clean.lower() in _PROSE_FIELD_NAMES:
+            val_clean = val.strip()
+            if val_clean:
+                sections.append(f"{key_clean}\n\n{val_clean}")
+
+    # Preserve any prose outside the template (before/after) too
+    outside = (text[:start] + "\n\n" + text[end:]).strip()
+    if sections:
+        return "\n\n".join(sections) + ("\n\n" + outside if outside else "")
+    return text
+
+
 def _clean_wikitext(text: str) -> str:
+    text = _unwrap_database_templates(text)
     text = re.sub(r"<ref[^>]*>.*?</ref>", "", text, flags=re.DOTALL)
     text = re.sub(r"<ref[^>]*/>", "", text)
 
@@ -103,6 +182,13 @@ def _detect_wikitext_continuity(title: str, raw_wikitext: str, universe: str) ->
             return "mcu"
         if "earth-1610" in head or "(earth-1610)" in title.lower():
             return "ultimate"
+        return infer_continuity_from_title(title, universe)
+    if universe == "dc":
+        t_low = title.lower()
+        if "(prime earth)" in t_low or "(new earth)" in t_low:
+            return "prime-earth"
+        if re.search(r"\((earth-[^)]+|injustice|dc extended universe|dceu|flashpoint|arrowverse|dark knight|dca?u)[^)]*\)", t_low):
+            return "elseworlds"
         return infer_continuity_from_title(title, universe)
     return infer_continuity_from_title(title, universe)
 
