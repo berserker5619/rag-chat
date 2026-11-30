@@ -1,0 +1,4 @@
+# Pyrefly config (the editor's type checker). pyrightconfig.json is not read by Pyrefly.
+# Each service has its own pyrefly.toml (nearest config wins) so its sibling
+# modules (config, tools, agent, ...) resolve. rag-core is the shared package.
+search-path = ["rag-core"]

@@ -1,12 +1,17 @@
 import json
 import os
 import re
+import sys
 import logging
 import uuid
 import asyncio
 import time
 from dotenv import load_dotenv
 load_dotenv()
+
+# Shared building blocks live in ../rag-core (package: rag_core).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rag-core"))
+from rag_core import build_llm_clients, tokenize  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor as _PoolExec
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,13 +20,12 @@ from typing import List, Optional, Literal
 
 import ollama
 import chromadb
-from groq import Groq
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 
 from config import (
     EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
@@ -29,20 +33,14 @@ from config import (
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
-# The Ollama backend speaks the OpenAI chat-completions API, which mirrors the
-# Groq SDK's `.chat.completions.create(...)` — so the client is a drop-in swap
-# and no call sites below need to change.
-from openai import OpenAI
-if LLM_BACKEND == "ollama":
-    groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
-    CHAT_MODEL   = OLLAMA_CHAT_MODEL
-    _fallback_client = None          # already local — nothing to fall back to
-    _FALLBACK_MODEL  = None
-else:
-    groq_client = Groq(api_key=GROQ_API_KEY)
-    # Local model that serves requests when Groq rate-limits (429).
-    _fallback_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
-    _FALLBACK_MODEL  = OLLAMA_CHAT_MODEL
+_llm = build_llm_clients(
+    backend=LLM_BACKEND, groq_api_key=GROQ_API_KEY, chat_model=CHAT_MODEL,
+    ollama_base_url=OLLAMA_BASE_URL, ollama_chat_model=OLLAMA_CHAT_MODEL,
+)
+groq_client      = _llm.client
+CHAT_MODEL       = _llm.chat_model
+_fallback_client = _llm.fallback_client
+_FALLBACK_MODEL  = _llm.fallback_model
 from tools import init_tools
 from agent import run_agent
 
@@ -74,11 +72,6 @@ universes: dict[str, dict] = {}   # key → {collection, bm25_index, bm25_docs, 
 reranker     = None
 executor     = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 rate_limiter: dict[str, list] = {}
-
-# ── BM25 tokenizer ────────────────────────────────────────────────────────────
-
-def tokenize(text: str) -> list:
-    return re.findall(r'\w+', text.lower())
 
 async def _cleanup_rate_limiter():
     while True:
@@ -202,6 +195,10 @@ app.add_middleware(
 
 # ── Rate limiter ──────────────────────────────────────────────────────────────
 
+def _safe_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
 def check_rate_limit(ip: str) -> bool:
     now        = time.time()
     timestamps = [t for t in rate_limiter.get(ip, []) if now - t < RATE_LIMIT_WINDOW]
@@ -235,11 +232,13 @@ class ChatRequest(BaseModel):
     history : List[Message] = Field(default=[])
     universe: Optional[VALID_UNIVERSE] = Field(default="all")
 
-    @validator('history')
+    @field_validator('history')
+    @classmethod
     def limit_history(cls, v):
         return v[-MAX_HISTORY_LENGTH:] if len(v) > MAX_HISTORY_LENGTH else v
 
-    @validator('question')
+    @field_validator('question')
+    @classmethod
     def question_not_empty(cls, v):
         if not v.strip():
             raise ValueError("Question cannot be empty")
@@ -250,11 +249,13 @@ class AgentRequest(BaseModel):
     history : List[Message] = Field(default=[])
     universe: Optional[VALID_UNIVERSE] = Field(default="all")
 
-    @validator('history')
+    @field_validator('history')
+    @classmethod
     def limit_history(cls, v):
         return v[-MAX_HISTORY_LENGTH:] if len(v) > MAX_HISTORY_LENGTH else v
 
-    @validator('question')
+    @field_validator('question')
+    @classmethod
     def question_not_empty(cls, v):
         if not v.strip():
             raise ValueError("Question cannot be empty")
@@ -301,9 +302,9 @@ def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
     b_sources = [bm25_sources[i] for i in top_bm25]
     b_ids     = [str(bm25_ids[i]) for i in top_bm25]
 
-    rrf     = {}
-    id2doc  = {}
-    id2src  = {}
+    rrf: dict[str, float] = {}
+    id2doc: dict[str, str] = {}
+    id2src: dict[str, str] = {}
 
     for rank, (doc_id, doc, src) in enumerate(zip(vector_ids, vector_docs, vector_sources)):
         rrf[doc_id]    = rrf.get(doc_id, 0) + 1 / (rank + 60)
@@ -318,7 +319,7 @@ def _retrieve_one(question: str, ud: dict) -> tuple[list, list]:
 
     # Keep a wide pool for the cross-encoder — reranking only helps if it sees
     # more candidates than we ultimately want. Cut to TOP_K AFTER reranking.
-    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:RERANK_POOL]
+    sorted_ids    = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:RERANK_POOL]
     final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
     final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
@@ -349,9 +350,9 @@ def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
     bm25_ids       = ud["bm25_ids"]
     bm25_sources   = ud["bm25_sources"]
 
-    rrf    = {}
-    id2doc = {}
-    id2src = {}
+    rrf: dict[str, float] = {}
+    id2doc: dict[str, str] = {}
+    id2src: dict[str, str] = {}
 
     for query in [name, query_enriched]:
         emb = ollama.embeddings(model=EMBEDDING_MODEL, prompt=query)['embedding']
@@ -376,7 +377,7 @@ def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
                 id2doc[doc_id] = bm25_docs[i]
                 id2src[doc_id] = bm25_sources[i]
 
-    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:RERANK_POOL]
+    sorted_ids    = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:RERANK_POOL]
     final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
     final_sources = [id2src[i] for i in sorted_ids if i in id2src]
 
@@ -395,9 +396,9 @@ def _lookup_one(name: str, ud: dict) -> tuple[list, list]:
 
 def _merge_rrf(results_per_anime: list[tuple[str, list, list]]) -> tuple[list, list]:
     """Merge (anime_key, chunks, sources) from multiple universes using RRF."""
-    rrf    = {}
-    id2doc = {}
-    id2src = {}
+    rrf: dict[str, float] = {}
+    id2doc: dict[str, str] = {}
+    id2src: dict[str, str] = {}
 
     for anime_key, chunks, sources in results_per_anime:
         for rank, (chunk, src) in enumerate(zip(chunks, sources)):
@@ -406,7 +407,7 @@ def _merge_rrf(results_per_anime: list[tuple[str, list, list]]) -> tuple[list, l
             id2doc[doc_id] = chunk
             id2src[doc_id] = src
 
-    sorted_ids    = sorted(rrf, key=rrf.get, reverse=True)[:TOP_K]
+    sorted_ids    = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:TOP_K]
     final_chunks  = [id2doc[i] for i in sorted_ids]
     final_sources = [id2src[i] for i in sorted_ids]
     return final_chunks, final_sources
@@ -623,13 +624,16 @@ def _generate(prompt: str) -> dict:
         r = groq_client.chat.completions.create(
             model=CHAT_MODEL, messages=messages,
             temperature=0.3, top_p=0.9, max_tokens=2048)
-        return {"response": r.choices[0].message.content}
+        return {"response": r.choices[0].message.content or ""}
     def fallback():
+        if _fallback_client is None:
+            raise RuntimeError("Fallback client not configured")
         r = _fallback_client.chat.completions.create(
-            model=_FALLBACK_MODEL, messages=messages,
+            model=str(_FALLBACK_MODEL), messages=messages,
             temperature=0.3, top_p=0.9, max_tokens=2048)
-        return {"response": r.choices[0].message.content}
-    return _with_fallback(primary, fallback if _fallback_client else None)
+        return {"response": r.choices[0].message.content or ""}
+    res = _with_fallback(primary, fallback if _fallback_client else None)
+    return res if res is not None else {"response": ""}
 
 def _generate_stream(prompt: str):
     messages = [{"role": "user", "content": prompt}]
@@ -638,8 +642,10 @@ def _generate_stream(prompt: str):
             model=CHAT_MODEL, messages=messages,
             temperature=0.3, top_p=0.9, max_tokens=2048, stream=True)
     def fallback():
+        if _fallback_client is None:
+            raise RuntimeError("Fallback client not configured")
         return _fallback_client.chat.completions.create(
-            model=_FALLBACK_MODEL, messages=messages,
+            model=str(_FALLBACK_MODEL), messages=messages,
             temperature=0.3, top_p=0.9, max_tokens=2048, stream=True)
     return _with_fallback(primary, fallback if _fallback_client else None)
 
@@ -737,7 +743,7 @@ def stats():
 async def chat(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
-    if not check_rate_limit(req.client.host):
+    if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail="Rate limit exceeded")
 
@@ -781,7 +787,7 @@ async def chat(request: ChatRequest, req: Request):
 async def chat_stream(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
-    if not check_rate_limit(req.client.host):
+    if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail="Rate limit exceeded")
 
@@ -803,19 +809,20 @@ async def chat_stream(request: ChatRequest, req: Request):
     unique_sources = list(dict.fromkeys(sources))[:3]
 
     async def generate():
-        q = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue()
 
         def _stream():
             try:
                 stream = _generate_stream(prompt)
-                for chunk in stream:
-                    token = chunk.choices[0].delta.content or ""
-                    done  = chunk.choices[0].finish_reason is not None
-                    if token:
-                        loop.call_soon_threadsafe(q.put_nowait, ('token', token))
-                    if done:
-                        loop.call_soon_threadsafe(q.put_nowait, ('done', None))
-                        break
+                if stream is not None:
+                    for chunk in stream:
+                        token = chunk.choices[0].delta.content or ""
+                        done  = chunk.choices[0].finish_reason is not None
+                        if token:
+                            loop.call_soon_threadsafe(q.put_nowait, ('token', token))
+                        if done:
+                            loop.call_soon_threadsafe(q.put_nowait, ('done', None))
+                            break
             except Exception as e:
                 loop.call_soon_threadsafe(q.put_nowait, ('error', str(e)))
             finally:
@@ -856,7 +863,7 @@ async def chat_stream(request: ChatRequest, req: Request):
 
 @app.post("/agent")
 async def agent_chat(request: AgentRequest, req: Request):
-    if not check_rate_limit(req.client.host):
+    if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail="Rate limit exceeded")
 
@@ -909,7 +916,7 @@ async def agent_chat(request: AgentRequest, req: Request):
 
 @app.post("/agent/stream")
 async def agent_stream(request: AgentRequest, req: Request):
-    if not check_rate_limit(req.client.host):
+    if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                             detail="Rate limit exceeded")
 

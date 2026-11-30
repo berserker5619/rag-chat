@@ -6,12 +6,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  personas:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: read
+        run: echo "matrix=$(jq -c '[.personas[].id]' personas.json)" >> "$GITHUB_OUTPUT"
+
   build-apk:
+    needs: personas
     runs-on: ubuntu-latest
 
     strategy:
       matrix:
-        persona: [otakuai, darkarchive]
+        persona: ${{ fromJson(needs.personas.outputs.matrix) }}
       fail-fast: false
 
     env:
@@ -53,11 +63,8 @@ jobs:
       - name: Angular production build
         working-directory: unified-app
         run: |
-          if [ "${{ matrix.persona }}" = "otakuai" ]; then
-            npm run build -- --configuration=production-otakuai
-          else
-            npm run build -- --configuration=production
-          fi
+          CONFIG=$(jq -r --arg id "${{ matrix.persona }}" '.personas[] | select(.id==$id) | .prodConfig' ../personas.json)
+          npm run build -- --configuration="$CONFIG"
 
       - name: Add Android platform
         working-directory: unified-app
@@ -67,24 +74,36 @@ jobs:
         working-directory: unified-app
         run: npx cap sync android
 
-      - name: Swap Android persona files (darkarchive only)
-        if: matrix.persona == 'darkarchive'
+      - name: Swap Android persona files (non-default personas)
         working-directory: unified-app/android/app
         run: |
-          # applicationId only — namespace stays com.otakuai.app (Java source package)
-          sed -i 's/applicationId "com.otakuai.app"/applicationId "com.darkarchive.app"/' build.gradle
+          P=../../../personas.json
+          DEFAULT_ID=$(jq -r '.defaultAndroidPersona' $P)
+          if [ "${{ matrix.persona }}" = "$DEFAULT_ID" ]; then
+            echo "Default Android persona — no swap needed"; exit 0
+          fi
+          sel() { jq -r --arg id "$1" ".personas[] | select(.id==\$id) | $2" $P; }
+          OLD_APP_ID=$(sel "$DEFAULT_ID" .android.applicationId)
+          OLD_NAME=$(sel "$DEFAULT_ID" .name)
+          OLD_BG=$(jq -r '.androidDefaults.launcherBg' $P)
+          NEW_APP_ID=$(sel "${{ matrix.persona }}" .android.applicationId)
+          NEW_NAME=$(sel "${{ matrix.persona }}" .name)
+          NEW_BG=$(sel "${{ matrix.persona }}" .android.launcherBg)
+          SUFFIX=$(sel "${{ matrix.persona }}" .android.iconSuffix)
+          # applicationId only — namespace stays the default (Java source package)
+          sed -i "s/applicationId \"$OLD_APP_ID\"/applicationId \"$NEW_APP_ID\"/" build.gradle
           # strings.xml: app name + package/scheme IDs
-          sed -i 's/com\.otakuai\.app/com.darkarchive.app/g' src/main/res/values/strings.xml
-          sed -i 's/>OtakuAI</>Dark Archive</g' src/main/res/values/strings.xml
-          # icons: copy committed dark variants over the active files
+          sed -i "s/${OLD_APP_ID//./\\.}/$NEW_APP_ID/g" src/main/res/values/strings.xml
+          sed -i "s/>$OLD_NAME</>$NEW_NAME</g" src/main/res/values/strings.xml
+          # icons: copy committed persona variants over the active files
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp src/main/res/mipmap-${density}/ic_launcher_foreground_dark.png \
+            cp src/main/res/mipmap-${density}/ic_launcher_foreground_${SUFFIX}.png \
                src/main/res/mipmap-${density}/ic_launcher_foreground.png
-            cp src/main/res/mipmap-${density}/ic_launcher_dark.png \
+            cp src/main/res/mipmap-${density}/ic_launcher_${SUFFIX}.png \
                src/main/res/mipmap-${density}/ic_launcher.png
           done
           # launcher background color
-          sed -i 's/#0A0A14/#140000/g' src/main/res/values/ic_launcher_background.xml
+          sed -i "s/$OLD_BG/$NEW_BG/g" src/main/res/values/ic_launcher_background.xml
 
       - name: Set Android SDK path
         working-directory: unified-app/android

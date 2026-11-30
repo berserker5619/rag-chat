@@ -1,44 +1,45 @@
 import json
+import os
 import re
+import sys
 import logging
 import uuid
 import asyncio
 import time
 from dotenv import load_dotenv
 load_dotenv()
+
+# Shared building blocks live in ../rag-core (package: rag_core).
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rag-core"))
+from rag_core import build_llm_clients, sse as _sse, tokenize  # noqa: E402
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional
+from typing import List
 
 import ollama
 import chromadb
-from groq import Groq, RateLimitError, APITimeoutError, APIConnectionError, APIStatusError
+from groq import RateLimitError, APITimeoutError, APIConnectionError, APIStatusError
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 
 from config import (
     EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, RERANK_POOL, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
-# Ollama speaks the OpenAI chat-completions API, which mirrors the Groq SDK's
-# `.chat.completions.create(...)`, so this is a drop-in client swap.
-from openai import OpenAI
-if LLM_BACKEND == "ollama":
-    groq_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
-    CHAT_MODEL   = OLLAMA_CHAT_MODEL
-    _fallback_client = None          # already local — nothing to fall back to
-    _FALLBACK_MODEL  = None
-else:
-    groq_client = Groq(api_key=GROQ_API_KEY)
-    # Local model that serves requests when Groq rate-limits (429).
-    _fallback_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
-    _FALLBACK_MODEL  = OLLAMA_CHAT_MODEL
+_llm = build_llm_clients(
+    backend=LLM_BACKEND, groq_api_key=GROQ_API_KEY, chat_model=CHAT_MODEL,
+    ollama_base_url=OLLAMA_BASE_URL, ollama_chat_model=OLLAMA_CHAT_MODEL,
+)
+groq_client      = _llm.client
+CHAT_MODEL       = _llm.chat_model
+_fallback_client = _llm.fallback_client
+_FALLBACK_MODEL  = _llm.fallback_model
 from tools import init_tools
 from agent import run_agent
 
@@ -66,10 +67,6 @@ bm25_sources  = []
 reranker      = None
 executor      = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 rate_limiter  = defaultdict(list)
-
-
-def tokenize(text: str) -> list:
-    return re.findall(r'\w+', text.lower())
 
 
 def _safe_ip(request: Request) -> str:
@@ -207,7 +204,7 @@ def _bm25_search(query: str, n: int = RERANK_POOL) -> tuple[list, list]:
     return docs, sources
 
 
-def _rrf(results_list: list[list], k: int = 60) -> list[tuple]:
+def _rrf(results_list: list[tuple[list, list]], k: int = 60) -> list[tuple]:
     scores: dict[str, float] = {}
     docs_map: dict[str, str] = {}
     srcs_map: dict[str, str] = {}
@@ -398,31 +395,27 @@ class Message(BaseModel):
     role   : str
     content: str
 
-    @validator("role")
-    def validate_role(cls, v):
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v: str) -> str:
         if v not in ("user", "assistant", "system"):
             raise ValueError("Invalid role")
         return v
 
-    @validator("content")
-    def validate_content(cls, v):
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, v: str) -> str:
         return v[:9000]
 
 
 class ChatRequest(BaseModel):
     question: str           = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
-    history : List[Message] = Field(default_factory=list, max_items=MAX_HISTORY_LENGTH)
+    history : List[Message] = Field(default_factory=list, max_length=MAX_HISTORY_LENGTH)
 
 
 class AgentRequest(BaseModel):
     question: str           = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
-    history : List[Message] = Field(default_factory=list, max_items=MAX_HISTORY_LENGTH)
-
-
-# ── SSE helpers ───────────────────────────────────────────────────────────────
-
-def _sse(data: dict) -> str:
-    return f"data: {json.dumps(data)}\n\n"
+    history : List[Message] = Field(default_factory=list, max_length=MAX_HISTORY_LENGTH)
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -489,7 +482,7 @@ async def chat(req: ChatRequest, request: Request):
 
     loop = asyncio.get_running_loop()
     chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
-    history = [m.dict() for m in req.history]
+    history = [m.model_dump() for m in req.history]
     prompt  = build_prompt(req.question, chunks, sources, history)
 
     try:
@@ -516,7 +509,7 @@ async def chat_stream(req: ChatRequest, request: Request):
 
     loop = asyncio.get_running_loop()
     chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
-    history         = [m.dict() for m in req.history]
+    history         = [m.model_dump() for m in req.history]
     prompt          = build_prompt(req.question, chunks, sources, history)
     unique_sources  = list(dict.fromkeys(sources))[:5]
 
@@ -558,7 +551,7 @@ async def agent_chat(req: AgentRequest, request: Request):
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
 
-    history = [m.dict() for m in req.history]
+    history = [m.model_dump() for m in req.history]
     steps   = []
     final   = None
 
@@ -591,7 +584,7 @@ async def agent_stream(req: AgentRequest, request: Request):
     if db_collection is None:
         raise HTTPException(status_code=503, detail="Database not loaded")
 
-    history = [m.dict() for m in req.history]
+    history = [m.model_dump() for m in req.history]
 
     async def stream_gen():
         loop = asyncio.get_running_loop()
