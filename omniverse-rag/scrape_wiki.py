@@ -55,13 +55,15 @@ def _get_json(url: str, params: dict, timeout: int = 30) -> dict:
     return {}
 
 
-_PROSE_FIELD_NAMES = {
-    "historytext", "history", "overview", "biography", "origin", "personality",
-    "powers", "abilities", "strength", "weaknesses", "equipment", "transportation",
-    "weapons", "notes", "trivia", "description", "plot", "synopsis", "solicit",
-    "summary", "realname", "currentalias", "aliases", "affiliation", "relatives",
-    "baseofoperations", "identity", "alignment", "race", "species", "universe",
-    "paraphernalia", "additionalattributes", "overviewtext", "powerstext",
+# Skip pure infobox/layout metadata keys; keep ALL prose fields (characters,
+# comic issues like Synopsis1/StoryTitle1, locations, teams, items, events).
+_SKIP_TEMPLATE_KEYS = {
+    "image", "imagesize", "imagetext", "image2", "image2size", "image2text",
+    "nameref", "charref", "currentaliasref", "realnameref", "affiliationref",
+    "relativesref", "baseofoperationsref", "identityref", "citizenshipref",
+    "maritalstatusref", "occupationref", "educationref", "originref",
+    "gallery", "sort", "sortkey", "template", "color", "header", "body",
+    "quotation", "speaker", "source", "ref", "mainimage", "logo", "flag",
 }
 
 _DATABASE_TEMPLATE = re.compile(r"\{\{\s*(?:Marvel|DC)\s+Database\s*:", re.I)
@@ -121,10 +123,12 @@ def _unwrap_database_templates(text: str) -> str:
             continue
         key, val = p.split("=", 1)
         key_clean = key.strip()
-        if key_clean.lower() in _PROSE_FIELD_NAMES:
-            val_clean = val.strip()
-            if val_clean:
-                sections.append(f"{key_clean}\n\n{val_clean}")
+        k_low = key_clean.lower()
+        if not key_clean or k_low in _SKIP_TEMPLATE_KEYS or k_low.endswith(("ref", "image", "size", "link")):
+            continue
+        val_clean = val.strip()
+        if len(val_clean) >= 12:
+            sections.append(f"{key_clean}\n\n{val_clean}")
 
     # Preserve any prose outside the template (before/after) too
     outside = (text[:start] + "\n\n" + text[end:]).strip()
@@ -208,7 +212,16 @@ def _chunk_words(title: str, text: str, size: int = CHUNK_SIZE, overlap: int = 5
     return out
 
 
-def fetch_titles(domain: str, limit: int = 0, apfrom: str = "A",
+_SKIP_SUFFIXES = ("/gallery", "/quotes", "/appearances", "/trivia", "/behind the scenes", "(disambiguation)")
+_SKIP_PREFIXES = ("list of ", "timeline of ", "category:", "template:")
+
+
+def _is_junk_title(title: str) -> bool:
+    low = title.lower().strip()
+    return low.endswith(_SKIP_SUFFIXES) or low.startswith(_SKIP_PREFIXES)
+
+
+def fetch_titles(domain: str, limit: int = 0, apfrom: str = "",
                  tracker: ProgressTracker | None = None) -> list[str]:
     """Fetch all non-redirect main-namespace titles (limit=0 means entire wiki)."""
     url = f"https://{domain}/api.php"
@@ -229,7 +242,7 @@ def fetch_titles(domain: str, limit: int = 0, apfrom: str = "A",
             params["apcontinue"] = apcontinue
         resp = _get_json(url, params=params, timeout=25)
         pages = resp.get("query", {}).get("allpages", [])
-        titles.extend(p["title"] for p in pages)
+        titles.extend(p["title"] for p in pages if not _is_junk_title(p["title"]))
         if tracker:
             goal = f"/{limit}" if limit > 0 else " (full wiki)"
             tracker.update(current=f"Discovering titles: {len(titles)}{goal}...")
@@ -268,7 +281,7 @@ def fetch_revisions(domain: str, batch: list[str]) -> list[tuple[str, str]]:
     return out
 
 
-def scrape(universe: str, limit: int = 0, apfrom: str = "A",
+def scrape(universe: str, limit: int = 0, apfrom: str = "",
            fresh: bool = False, web: bool = True, port: int = 8090) -> None:
     cfg        = SUPPORTED_UNIVERSES[universe]
     domain     = cfg["wiki_domain"]
@@ -399,7 +412,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Scrape Fandom wikis for Omniverse")
     parser.add_argument("--universe", required=True, choices=list(SUPPORTED_UNIVERSES.keys()))
     parser.add_argument("--limit", type=int, default=0, help="Max pages (0 = full wiki)")
-    parser.add_argument("--apfrom", default="A", help="Start alphabetical title (default: A)")
+    parser.add_argument("--apfrom", default="", help="Start alphabetical title (default: '' = very start including 0-9)")
     parser.add_argument("--fresh", action="store_true", help="Ignore existing checkpoint and start over")
     parser.add_argument("--port", type=int, default=8090, help="Live web dashboard port")
     parser.add_argument("--no-web", action="store_true", help="Disable browser progress dashboard")

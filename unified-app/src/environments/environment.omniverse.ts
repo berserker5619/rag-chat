@@ -12,34 +12,32 @@ export const environment = {
     welcomeMessage:
 `Welcome to Omniverse!
 
-I navigate Star Wars (Canon vs Legends), Marvel (Earth-616 vs MCU vs Ultimate), and DC (Prime Earth vs Elseworlds).
+Ask anything about Star Wars, Marvel, and DC — characters, comics, movies, planets, ships, teams, powers, and full lore.
 
-Ask about any character or event — colliding realities are automatically separated side-by-side.
-
-Tip: Tap Agent Mode for multi-continuity deep dives and cross-universe debates.`,
+Pick a universe tab to focus, or stay on All for cross-universe questions. When a topic spans multiple continuities (like Canon vs Legends or Earth-616 vs MCU), I keep them clearly separated.`,
     hasUniverses   : true,
     defaultUniverse: 'all',
     avatarFallback : 'assets/icon/omniverse-icon.svg',
     universes: [
       {
-        key: 'all', label: 'Multiverse', emoji: '🌌',
-        chips     : ['Compare Thrawn in Canon vs Legends', 'Earth-616 Thanos vs MCU Thanos', 'Could Legends Luke defeat MCU Doctor Strange?'],
-        agentChips: ['Compare how Star Wars, Marvel, and DC handle multiverse retcons', 'Earth-616 Spider-Man vs MCU Spider-Man: full divergence breakdown', 'Darkseid vs Thanos: Canon feats across realities'],
+        key: 'all', label: 'All', emoji: '🌌',
+        chips     : ['Who is Darth Vader?', 'Explain Spider-Man\'s origin and powers', 'Who is Batman and how does he fight Superman?'],
+        agentChips: ['Compare Darth Vader, Doctor Doom, and Darkseid', 'Trace the history of the Infinity Stones vs Kyber Crystals', 'Who is the greatest strategist: Thrawn, Batman, or Iron Man?'],
       },
       {
         key: 'starwars', label: 'Star Wars', emoji: '✨',
-        chips     : ['How did Grand Admiral Thrawn die in Legends vs Canon?', 'Compare Luke Skywalker in Legends vs Canon', 'What changed about Order 66?'],
-        agentChips: ['Trace the full Canon vs Legends divergence after Return of the Jedi', 'Compare Darth Sidious\'s resurrection in Dark Empire vs Rise of Skywalker', 'How does the Yuuzhan Vong war compare to the First Order?'],
+        chips     : ['Explain the Clone Wars', 'How do lightsabers and kyber crystals work?', 'Who is Grand Admiral Thrawn?'],
+        agentChips: ['Trace Anakin Skywalker\'s fall to Darth Vader step by step', 'Explain the history of the Sith Rule of Two', 'Compare Luke Skywalker in Canon vs Legends'],
       },
       {
         key: 'marvel', label: 'Marvel', emoji: '🕸️',
-        chips     : ['Earth-616 Gwen Stacy vs Earth-65 Spider-Gwen', 'How do the Infinity Stones differ in 616 vs MCU?', 'Compare Ultimate Nick Fury and Earth-616 Nick Fury'],
-        agentChips: ['Trace how Secret Wars (2015) merged Earth-616 and Earth-1610', 'Compare Civil War in Earth-616 comics vs the MCU', 'How does Kang\'s timeline work across realities?'],
+        chips     : ['Who is Doctor Doom?', 'Explain how the X-Gene and mutants work', 'What happened during the Snap / Blip?'],
+        agentChips: ['Trace Thanos\'s full quest for the Infinity Gauntlet', 'Explain the history of the Avengers from founding to Secret Wars', 'Compare Earth-616 Spider-Man and MCU Spider-Man'],
       },
       {
         key: 'dc', label: 'DC', emoji: '⚡',
-        chips     : ['Prime Earth Batman vs Flashpoint Thomas Wayne', 'How did Crisis on Infinite Earths reset DC?', 'Compare Prime Earth Superman vs Injustice Superman'],
-        agentChips: ['Trace the major DC reboots: Crisis, Flashpoint, New 52, Rebirth', 'Compare Darkseid\'s True Form across DC continuities', 'How do Elseworlds stories diverge from Prime Earth?'],
+        chips     : ['Who is Darkseid and what is the Anti-Life Equation?', 'Explain the Speed Force', 'Who are the founding members of the Justice League?'],
+        agentChips: ['Trace Batman\'s rogues gallery and Gotham\'s history', 'Explain the Green Lantern Corps and the Emotional Spectrum', 'Trace DC\'s major cosmic events from Crisis to Rebirth'],
       },
     ],
   } as Persona,

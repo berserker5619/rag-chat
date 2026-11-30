@@ -1,4 +1,4 @@
-"""Shared fixtures for omniverse-rag tests."""
+"""Shared fixtures for omniverse-rag tests (PGStore-backed)."""
 
 import os
 os.environ.setdefault("GROQ_API_KEY", "gsk_test_placeholder_not_real")
@@ -7,7 +7,55 @@ from unittest.mock import MagicMock
 import pytest
 
 import server
-from continuity import ContinuityGraph
+from continuity import ContinuityGraph, continuity_label
+
+
+class FakePGStore:
+    """In-memory test double matching PGStore's interface so tests run without Docker."""
+
+    def __init__(self):
+        self.rows = [
+            {
+                "id": "sw_0", "universe": "starwars", "continuity": "canon",
+                "source": "Grand Admiral Thrawn",
+                "text": "In Star Wars Canon, Grand Admiral Thrawn was exiled to Peridea by Ezra Bridger.",
+            },
+            {
+                "id": "sw_1", "universe": "starwars", "continuity": "legends",
+                "source": "Grand Admiral Thrawn/Legends",
+                "text": "In Star Wars Legends, Grand Admiral Thrawn was assassinated by his bodyguard Rukh at Bilbringi.",
+            },
+        ]
+        self.graph = ContinuityGraph()
+        for r in self.rows:
+            self.graph.add(r["source"], r["universe"], r["continuity"])
+
+    def stats(self):
+        return {
+            "universes"       : {"starwars": {"chunks": len(self.rows), "embedded": len(self.rows), "continuities": ["canon", "legends"]}},
+            "total_chunks"    : len(self.rows),
+            "embedded_chunks" : len(self.rows),
+            "continuity_graph": self.graph.stats(),
+        }
+
+    def continuities_for(self, entity, universe=None):
+        return self.graph.continuities_for(entity, universe=universe)
+
+    def colliding_entities(self, universe=None, limit=100):
+        return self.graph.colliding_entities(universe=universe)[:limit]
+
+    def plan_retrieval(self, question, universe="all", allowed_continuities=None):
+        return self.graph.plan_retrieval(question, universe=universe, allowed_continuities=allowed_continuities)
+
+    def hybrid_search(self, query, query_embedding=None, universe="all", continuity=None, pool_size=30):
+        matched = [
+            r for r in self.rows
+            if (universe in (None, "all") or r["universe"] == universe)
+            and (continuity is None or r["continuity"] == continuity)
+        ]
+        docs = [r["text"] for r in matched[:pool_size]]
+        srcs = [f"[{continuity_label(r['continuity'])}] {r['source']}" for r in matched[:pool_size]]
+        return docs, srcs
 
 
 @pytest.fixture(autouse=True)
@@ -18,50 +66,8 @@ def reset_state():
 
 
 @pytest.fixture
-def mock_starwars_universe():
-    """Fake Star Wars universe with both Canon and Legends chunks for Thrawn."""
-    docs = [
-        "In Star Wars Canon, Grand Admiral Thrawn was exiled to Peridea by Ezra Bridger.",
-        "In Star Wars Legends, Grand Admiral Thrawn was assassinated by his bodyguard Rukh at Bilbringi.",
-    ]
-    ids = ["sw_0", "sw_1"]
-    sources = ["Grand Admiral Thrawn", "Grand Admiral Thrawn/Legends"]
-    continuities = ["canon", "legends"]
-
-    col = MagicMock()
-
-    def _query(**kwargs):
-        where = kwargs.get("where") or {}
-        cont = where.get("continuity")
-        idxs = [i for i, c in enumerate(continuities) if cont is None or c == cont]
-        return {
-            "ids"      : [[ids[i] for i in idxs]],
-            "documents": [[docs[i] for i in idxs]],
-            "metadatas": [[{"source": sources[i], "continuity": continuities[i]} for i in idxs]],
-            "distances": [[0.1] * len(idxs)],
-        }
-
-    col.query.side_effect = _query
-
-    bm25 = MagicMock()
-    bm25.get_scores.return_value = [0.9, 0.85]
-
-    graph = ContinuityGraph()
-    for s, c in zip(sources, continuities):
-        graph.add(s, "starwars", c)
-
-    ud = {
-        "collection"       : col,
-        "bm25_index"       : bm25,
-        "bm25_docs"        : docs,
-        "bm25_ids"         : ids,
-        "bm25_sources"     : sources,
-        "bm25_continuities": continuities,
-        "chunk_count"      : 2,
-        "display_name"     : "Star Wars",
-        "continuities"     : ["canon", "legends"],
-    }
-    return ud, graph
+def fake_pg_store():
+    return FakePGStore()
 
 
 def make_completion(text: str):

@@ -1,4 +1,4 @@
-"""Route and retrieval integration tests for omniverse-rag."""
+"""Route and retrieval integration tests for PGStore-backed omniverse-rag."""
 
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -10,18 +10,17 @@ from tests.conftest import make_completion
 client = TestClient(server.app)
 
 
-def test_health_degraded_when_no_universes(monkeypatch):
-    monkeypatch.setattr(server, "universes", {})
+def test_health_degraded_when_no_store(monkeypatch):
+    monkeypatch.setattr(server, "store", None)
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json()["status"] == "degraded"
+    body = r.json()
+    assert body["status"] == "degraded"
+    assert body["storage"] == "postgresql+pgvector"
 
 
-def test_continuities_endpoint_reports_collisions(monkeypatch, mock_starwars_universe):
-    ud, graph = mock_starwars_universe
-    monkeypatch.setattr(server, "universes", {"starwars": ud})
-    monkeypatch.setattr(server, "continuity_graph", graph)
-
+def test_continuities_endpoint_reports_collisions(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
     r = client.get("/continuities?universe=starwars")
     assert r.status_code == 200
     body = r.json()
@@ -29,10 +28,8 @@ def test_continuities_endpoint_reports_collisions(monkeypatch, mock_starwars_uni
     assert body["colliding_entities"][0]["entity"] == "Grand Admiral Thrawn"
 
 
-def test_chat_uses_dialectic_plan_for_colliding_entity(monkeypatch, mock_starwars_universe):
-    ud, graph = mock_starwars_universe
-    monkeypatch.setattr(server, "universes", {"starwars": ud})
-    monkeypatch.setattr(server, "continuity_graph", graph)
+def test_chat_uses_dialectic_plan_for_colliding_entity(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
     monkeypatch.setattr(server, "reranker", None)
 
     with patch("server.ollama.embeddings", return_value={"embedding": [0.1, 0.2]}), \
@@ -50,10 +47,8 @@ def test_chat_uses_dialectic_plan_for_colliding_entity(monkeypatch, mock_starwar
     assert "Peridea" in body["answer"]
 
 
-def test_chat_filters_single_continuity_when_specified(monkeypatch, mock_starwars_universe):
-    ud, graph = mock_starwars_universe
-    monkeypatch.setattr(server, "universes", {"starwars": ud})
-    monkeypatch.setattr(server, "continuity_graph", graph)
+def test_chat_filters_single_continuity_when_specified(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
     monkeypatch.setattr(server, "reranker", None)
 
     with patch("server.ollama.embeddings", return_value={"embedding": [0.1, 0.2]}), \

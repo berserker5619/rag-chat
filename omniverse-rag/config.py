@@ -7,6 +7,7 @@ GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 LLM_BACKEND       = os.environ.get("LLM_BACKEND", "groq").lower()
 OLLAMA_BASE_URL   = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_CHAT_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.2:3b")
+DATABASE_URL      = os.environ.get("DATABASE_URL", "postgresql://omniverse:omniverse@localhost:5432/omniverse")
 
 TOP_K       = 6    # final chunks handed to the LLM per retrieval slice
 RERANK_POOL = 30   # candidates fed into cross-encoder before cutting to TOP_K

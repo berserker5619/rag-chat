@@ -1,18 +1,17 @@
 """
-Omniverse RAG API (:8002) — Multiverse Canon & Continuity Navigator.
+Omniverse RAG API (:8002) — Multiverse Canon & Continuity Navigator (PostgreSQL + pgvector).
 
-Architecture additions over onepiece-rag / foundation-rag:
-  1. ContinuityGraph — maps normalized entities to every continuity they appear in.
-  2. Continuity-filtered Hybrid Retrieval — ChromaDB `where={"continuity": ...}` +
-     continuity-masked BM25 -> RRF -> CrossEncoder reranker.
-  3. Dialectic Side-by-Side Synthesis — when a query compares realities OR hits a
-     colliding entity across timelines, parallel filtered slices are retrieved and
-     labelled explicitly so timelines are never blended.
+Architecture:
+  1. Single PostgreSQL + pgvector store (`PGStore`) holding chunks, 768-dim HNSW
+     embeddings, full-text `tsvector` (GIN), and the relational ContinuityGraph.
+  2. Continuity-filtered SQL Hybrid Retrieval — vector cosine similarity +
+     full-text ranking combined via RRF, then CrossEncoder reranked.
+  3. Dialectic Side-by-Side Synthesis — colliding entities across timelines
+     automatically trigger parallel continuity-filtered retrieval slices.
 """
 
 import os
 import sys
-import json
 import time
 import uuid
 import asyncio
@@ -25,11 +24,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rag-core"))
-from rag_core import build_llm_clients, sse as _sse, tokenize  # noqa: E402
+from rag_core import build_llm_clients, sse as _sse  # noqa: E402
 
 import ollama
-import chromadb
-from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,13 +34,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from config import (
-    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
+    DATABASE_URL, EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
     TOP_K, RERANK_POOL, SUPPORTED_UNIVERSES,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
-from continuity import (
-    ContinuityGraph, continuity_label, infer_continuity_from_title,
-)
+from continuity import continuity_label
+from pg_store import PGStore
 from tools import init_tools
 from agent import run_agent
 
@@ -78,10 +74,9 @@ log = logging.getLogger("omniverse-server")
 
 # ── Global state ──────────────────────────────────────────────────────────────
 
-universes: dict[str, dict] = {}
-continuity_graph = ContinuityGraph()
-reranker         = None
-executor         = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+store: Optional[PGStore] = None
+reranker                 = None
+executor                 = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 rate_limiter: dict[str, list[float]] = {}
 
 
@@ -116,61 +111,23 @@ async def _cleanup_rate_limiter():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global reranker
+    global store, reranker
 
     log.info("=" * 60)
-    log.info("Omniverse RAG API — Multiverse Canon & Continuity Navigator")
+    log.info("Omniverse RAG API — PostgreSQL + pgvector")
     log.info(f"Chat model  : {CHAT_MODEL}")
     log.info(f"Embed model : {EMBEDDING_MODEL}")
     log.info("=" * 60)
 
-    for uni_key, cfg in SUPPORTED_UNIVERSES.items():
-        chroma_dir = cfg["chroma_dir"]
-        if not os.path.exists(chroma_dir):
-            log.info(f"[{uni_key}] ChromaDB not found at {chroma_dir} — skipping")
-            continue
-        try:
-            client = chromadb.PersistentClient(path=chroma_dir)
-            col    = client.get_collection(name=cfg["collection"])
-            count  = col.count()
-            if count == 0:
-                log.warning(f"[{uni_key}] Collection is empty — skipping")
-                continue
-
-            bm25_index        = None
-            bm25_docs: list[str]         = []
-            bm25_ids: list[str]          = []
-            bm25_sources: list[str]      = []
-            bm25_continuities: list[str] = []
-
-            data_file = cfg["data_file"]
-            if os.path.exists(data_file):
-                with open(data_file, "r", encoding="utf-8") as f:
-                    chunks = json.load(f)
-                for c in chunks:
-                    src  = c.get("source", "Unknown")
-                    cont = c.get("continuity") or infer_continuity_from_title(src, uni_key)
-                    bm25_docs.append(c["text"])
-                    bm25_ids.append(str(c["id"]))
-                    bm25_sources.append(src)
-                    bm25_continuities.append(cont)
-                    continuity_graph.add(src, uni_key, cont)
-                bm25_index = BM25Okapi([tokenize(d) for d in bm25_docs])
-
-            universes[uni_key] = {
-                "collection"       : col,
-                "bm25_index"       : bm25_index,
-                "bm25_docs"        : bm25_docs,
-                "bm25_ids"         : bm25_ids,
-                "bm25_sources"     : bm25_sources,
-                "bm25_continuities": bm25_continuities,
-                "chunk_count"      : count,
-                "display_name"     : cfg["display_name"],
-                "continuities"     : cfg["continuities"],
-            }
-            log.info(f"[{uni_key}] Loaded {count} chunks, {len(bm25_docs)} BM25 docs")
-        except Exception as e:
-            log.error(f"[{uni_key}] Load failed: {e}")
+    try:
+        s = PGStore(DATABASE_URL)
+        s.open()
+        s.ensure_schema()
+        store = s
+        log.info(f"PostgreSQL connected — {store.stats()}")
+    except Exception as e:
+        log.error(f"PostgreSQL unavailable: {e}")
+        store = None
 
     try:
         reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
@@ -180,15 +137,17 @@ async def lifespan(app: FastAPI):
 
     init_tools(_retrieve, _lookup, _compare_continuities)
     asyncio.create_task(_cleanup_rate_limiter())
-    log.info(f"Omniverse ready — universes: {list(universes.keys())}, graph: {continuity_graph.stats()}")
+    log.info("Omniverse server ready")
 
     yield
 
+    if store is not None:
+        store.close()
     executor.shutdown(wait=False)
     log.info("Omniverse server shutting down")
 
 
-app = FastAPI(title="Omniverse RAG API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Omniverse RAG API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -229,118 +188,51 @@ class AgentRequest(ChatRequest):
     pass
 
 
-# ── Continuity-filtered Hybrid Retrieval ──────────────────────────────────────
+# ── Hybrid Retrieval (PostgreSQL + pgvector + CrossEncoder) ───────────────────
 
-def _retrieve_one(query: str, ud: dict, continuity: str | None = None,
-                  top_k: int = TOP_K) -> tuple[list[str], list[str]]:
-    collection        = ud["collection"]
-    bm25_index        = ud["bm25_index"]
-    bm25_docs         = ud["bm25_docs"]
-    bm25_ids          = ud["bm25_ids"]
-    bm25_sources      = ud["bm25_sources"]
-    bm25_continuities = ud.get("bm25_continuities", [])
-
-    rrf: dict[str, float] = {}
-    id2doc: dict[str, str] = {}
-    id2src: dict[str, str] = {}
-
-    # 1. Vector search (with optional ChromaDB metadata filter on `continuity`)
+def _embed_query(text: str) -> Optional[list[float]]:
     try:
-        emb = ollama.embeddings(model=EMBEDDING_MODEL, prompt=query)["embedding"]
-        q_kwargs: dict = {
-            "query_embeddings": [emb],
-            "n_results"       : RERANK_POOL,
-            "include"         : ["documents", "metadatas", "distances"],
-        }
-        if continuity:
-            q_kwargs["where"] = {"continuity": continuity}
-        vr = collection.query(**q_kwargs)
-        for rank, (doc_id, doc, meta) in enumerate(
-            zip(vr["ids"][0], vr["documents"][0], vr["metadatas"][0])
-        ):
-            src  = meta.get("source", "Unknown")
-            cont = meta.get("continuity", continuity or "")
-            label = f"[{continuity_label(cont)}] {src}" if cont else src
-            rrf[doc_id]    = rrf.get(doc_id, 0.0) + 1.0 / (rank + 60)
-            id2doc[doc_id] = doc
-            id2src[doc_id] = label
+        return ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)["embedding"]
     except Exception as e:
-        log.warning(f"Vector search failed (falling back to BM25): {e}")
+        log.warning(f"Query embedding failed (using full-text only): {e}")
+        return None
 
-    # 2. BM25 search (masked to `continuity` when specified)
-    if bm25_index is not None:
-        scores = bm25_index.get_scores(tokenize(query))
-        indices = range(len(scores))
-        if continuity and bm25_continuities:
-            indices = [i for i in indices if bm25_continuities[i] == continuity]
-        top_bm25 = sorted(indices, key=lambda i: scores[i], reverse=True)[:RERANK_POOL]
-        for rank, i in enumerate(top_bm25):
-            if scores[i] <= 0:
-                continue
-            doc_id = bm25_ids[i]
-            cont   = bm25_continuities[i] if i < len(bm25_continuities) else (continuity or "")
-            label  = f"[{continuity_label(cont)}] {bm25_sources[i]}" if cont else bm25_sources[i]
-            rrf[doc_id] = rrf.get(doc_id, 0.0) + 1.0 / (rank + 60)
-            if doc_id not in id2doc:
-                id2doc[doc_id] = bm25_docs[i]
-                id2src[doc_id] = label
 
-    sorted_ids    = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:RERANK_POOL]
-    final_chunks  = [id2doc[i] for i in sorted_ids if i in id2doc]
-    final_sources = [id2src[i] for i in sorted_ids if i in id2src]
-
-    if reranker and final_chunks:
-        pairs  = [[query, c] for c in final_chunks]
+def _rerank(query: str, chunks: list[str], sources: list[str],
+            top_k: int = TOP_K) -> tuple[list[str], list[str]]:
+    if reranker and chunks:
+        pairs  = [[query, c] for c in chunks]
         scores = reranker.predict(pairs)
-        ranked = sorted(zip(scores, final_chunks, final_sources),
-                        key=lambda x: x[0], reverse=True)[:top_k]
-        final_chunks  = [r[1] for r in ranked]
-        final_sources = [r[2] for r in ranked]
-    else:
-        final_chunks  = final_chunks[:top_k]
-        final_sources = final_sources[:top_k]
-
-    return final_chunks, final_sources
+        ranked = sorted(zip(scores, chunks, sources), key=lambda x: x[0], reverse=True)[:top_k]
+        return [r[1] for r in ranked], [r[2] for r in ranked]
+    return chunks[:top_k], sources[:top_k]
 
 
-def _retrieve(query: str, continuity: str | None = None,
+def _retrieve(query: str, continuity: Optional[str] = None,
               universe: str = "all", top_k: int = TOP_K) -> tuple[list[str], list[str]]:
-    if not universes:
+    if store is None:
         return [], []
-
-    if universe != "all":
-        ud = universes.get(universe)
-        if not ud:
-            raise ValueError(f"Universe '{universe}' not loaded")
-        return _retrieve_one(query, ud, continuity=continuity, top_k=top_k)
-
-    # Merge across loaded universes (skip universes that don't have the requested continuity)
-    rrf: dict[str, float] = {}
-    id2doc: dict[str, str] = {}
-    id2src: dict[str, str] = {}
-    for uni_key, ud in universes.items():
-        if continuity and continuity not in ud.get("continuities", []):
-            continue
-        c, s = _retrieve_one(query, ud, continuity=continuity, top_k=top_k)
-        for rank, (chunk, src) in enumerate(zip(c, s)):
-            doc_id = f"{uni_key}::{rank}"
-            rrf[doc_id]    = rrf.get(doc_id, 0.0) + 1.0 / (rank + 60)
-            id2doc[doc_id] = chunk
-            id2src[doc_id] = src
-
-    sorted_ids = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:top_k]
-    return [id2doc[i] for i in sorted_ids], [id2src[i] for i in sorted_ids]
+    emb = _embed_query(query)
+    chunks, sources = store.hybrid_search(
+        query=query,
+        query_embedding=emb,
+        universe=universe,
+        continuity=continuity,
+        pool_size=RERANK_POOL,
+    )
+    return _rerank(query, chunks, sources, top_k=top_k)
 
 
-def _lookup(name: str, continuity: str | None = None,
+def _lookup(name: str, continuity: Optional[str] = None,
             universe: str = "all") -> tuple[list[str], list[str]]:
     enriched = f"{name} biography history powers fate timeline"
     return _retrieve(enriched, continuity=continuity, universe=universe, top_k=TOP_K)
 
 
 def _compare_continuities(entity: str, universe: str = "all") -> tuple[list[str], list[str]]:
-    """Retrieve parallel slices for every continuity where `entity` exists."""
-    conts = continuity_graph.continuities_for(entity, universe=universe)
+    if store is None:
+        return [], []
+    conts = store.continuities_for(entity, universe=universe)
     if len(conts) < 2:
         return _lookup(entity, universe=universe)
 
@@ -356,8 +248,10 @@ def _compare_continuities(entity: str, universe: str = "all") -> tuple[list[str]
 
 
 def _retrieve_planned(question: str, universe: str = "all",
-                      explicit_continuity: str | None = None) -> tuple[list[str], list[str], dict]:
-    """Use ContinuityGraph to route single-reality vs dialectic multi-reality retrieval."""
+                      explicit_continuity: Optional[str] = None) -> tuple[list[str], list[str], dict]:
+    if store is None:
+        return [], [], {"mode": "standard", "continuities": [], "entities": [], "reason": "no_store"}
+
     if explicit_continuity:
         plan = {
             "mode"        : "filtered",
@@ -372,8 +266,8 @@ def _retrieve_planned(question: str, universe: str = "all",
     if universe != "all" and universe in SUPPORTED_UNIVERSES:
         allowed = SUPPORTED_UNIVERSES[universe]["continuities"]
 
-    plan = continuity_graph.plan_retrieval(question, universe=universe, allowed_continuities=allowed)
-    mode = plan["mode"]
+    plan  = store.plan_retrieval(question, universe=universe, allowed_continuities=allowed)
+    mode  = plan["mode"]
     conts = plan["continuities"]
 
     if mode == "filtered" and conts:
@@ -416,9 +310,9 @@ def build_prompt(question: str, chunks: list[str], sources: list[str],
             "Structure your answer with a clear section for EACH continuity, then summarize the key divergence.\n"
         )
 
-    return f"""You are Omniverse, a multiverse canon & continuity research AI.
-Answer using ONLY the retrieved wiki excerpts below. NEVER blend separate continuities or realities together.
-Always attribute facts to their continuity (e.g. Star Wars Canon vs Legends, Earth-616 vs MCU).
+    return f"""You are Omniverse, a comprehensive encyclopedia AI for Star Wars, Marvel, and DC — covering characters, storylines, comics, movies, planets, teams, powers, technology, and lore.
+Answer thoroughly using ONLY the retrieved wiki excerpts below.
+When facts come from different continuities (e.g. Star Wars Canon vs Legends, Marvel Earth-616 vs MCU, DC Prime Earth vs Elseworlds), keep them clearly attributed and never blend timelines.
 {dialectic_note}{hist_block}
 Question: {question}
 
@@ -486,20 +380,33 @@ def _generate_stream(prompt: str):
 
 @app.get("/health")
 async def health():
-    total_chunks = sum(u["chunk_count"] for u in universes.values())
+    if store is None:
+        return {
+            "status"          : "degraded",
+            "storage"         : "postgresql+pgvector",
+            "universes"       : [],
+            "chunks"          : 0,
+            "embedded_chunks" : 0,
+            "chat_model"      : CHAT_MODEL,
+            "embed_model"     : EMBEDDING_MODEL,
+            "continuity_graph": {"total_entities": 0, "colliding_entities": 0},
+        }
+    st = store.stats()
     return {
-        "status"          : "ok" if universes else "degraded",
-        "universes"       : list(universes.keys()),
-        "chunks"          : total_chunks,
+        "status"          : "ok" if st["total_chunks"] > 0 else "degraded",
+        "storage"         : "postgresql+pgvector",
+        "universes"       : list(st["universes"].keys()),
+        "chunks"          : st["total_chunks"],
+        "embedded_chunks" : st["embedded_chunks"],
         "chat_model"      : CHAT_MODEL,
         "embed_model"     : EMBEDDING_MODEL,
-        "continuity_graph": continuity_graph.stats(),
+        "continuity_graph": st["continuity_graph"],
     }
 
 
 @app.get("/health/deep")
 async def health_deep():
-    rag_ok = bool(universes)
+    rag_ok = store is not None and store.stats()["total_chunks"] > 0
     llm_ok = False
     try:
         await asyncio.wait_for(
@@ -524,28 +431,18 @@ async def health_deep():
 
 @app.get("/stats")
 async def stats():
-    return {
-        "universes": {
-            k: {
-                "display_name": u["display_name"],
-                "chunks"      : u["chunk_count"],
-                "bm25_docs"   : len(u["bm25_docs"]),
-                "continuities": u["continuities"],
-            }
-            for k, u in universes.items()
-        },
-        "continuity_graph": continuity_graph.stats(),
-        "reranker"        : reranker is not None,
-    }
+    st = store.stats() if store else {"universes": {}, "total_chunks": 0, "embedded_chunks": 0, "continuity_graph": {}}
+    return {**st, "storage": "postgresql+pgvector", "reranker": reranker is not None}
 
 
 @app.get("/continuities")
-async def continuities(universe: Optional[str] = None):
-    """Inspect entities that collide across multiple realities in the ContinuityGraph."""
+async def continuities(universe: Optional[str] = None, limit: int = 100):
+    if store is None:
+        return {"universe": universe or "all", "colliding_entities": [], "stats": {"total_entities": 0, "colliding_entities": 0}}
     return {
         "universe"          : universe or "all",
-        "colliding_entities": continuity_graph.colliding_entities(universe=universe),
-        "stats"             : continuity_graph.stats(),
+        "colliding_entities": store.colliding_entities(universe=universe, limit=limit),
+        "stats"             : store.stats()["continuity_graph"],
     }
 
 
@@ -553,8 +450,8 @@ async def continuities(universe: Optional[str] = None):
 async def chat(req: ChatRequest, request: Request):
     if not check_rate_limit(_safe_ip(request)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
-    if not universes:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No universes loaded")
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
     loop = asyncio.get_running_loop()
@@ -585,8 +482,8 @@ async def chat(req: ChatRequest, request: Request):
 async def chat_stream(req: ChatRequest, request: Request):
     if not check_rate_limit(_safe_ip(request)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
-    if not universes:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No universes loaded")
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
     loop = asyncio.get_running_loop()
@@ -646,8 +543,8 @@ async def chat_stream(req: ChatRequest, request: Request):
 async def agent_chat(req: AgentRequest, request: Request):
     if not check_rate_limit(_safe_ip(request)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
-    if not universes:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No universes loaded")
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
     history  = [m.model_dump() for m in req.history]
@@ -677,8 +574,8 @@ async def agent_chat(req: AgentRequest, request: Request):
 async def agent_stream(req: AgentRequest, request: Request):
     if not check_rate_limit(_safe_ip(request)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
-    if not universes:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="No universes loaded")
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
     history  = [m.model_dump() for m in req.history]
