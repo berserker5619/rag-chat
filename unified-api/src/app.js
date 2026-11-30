@@ -32,6 +32,7 @@ const _defaultOrigins = [
   'http://localhost', 'https://localhost',
   'http://localhost:8100', 'https://localhost:8100',
   'http://localhost:8101', 'https://localhost:8101',
+  'http://localhost:8102', 'https://localhost:8102',
   'capacitor://localhost', 'ionic://localhost',
 ];
 
