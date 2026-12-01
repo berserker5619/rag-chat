@@ -30,3 +30,23 @@ CREATE INDEX IF NOT EXISTS idx_entities_key ON entities (norm_key);
 CREATE INDEX IF NOT EXISTS idx_entities_uni ON entities (universe);
 CREATE INDEX IF NOT EXISTS idx_chunks_emb_hnsw ON chunks
     USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);
+
+-- Long-term semantic & episodic context memory (bi-temporal, per user)
+CREATE TABLE IF NOT EXISTS user_memories (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id       TEXT NOT NULL,
+    universe      TEXT NOT NULL DEFAULT 'all',
+    memory_type   TEXT NOT NULL DEFAULT 'fact',  -- preference | fact | spoiler_boundary | episode
+    content       TEXT NOT NULL,
+    importance    REAL NOT NULL DEFAULT 0.6,
+    embedding     vector(768),
+    access_count  INT  NOT NULL DEFAULT 0,
+    last_accessed TIMESTAMPTZ NOT NULL DEFAULT now(),
+    valid_from    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    valid_until   TIMESTAMPTZ                    -- NULL = active; timestamp = superseded/deleted
+);
+
+CREATE INDEX IF NOT EXISTS idx_memories_active ON user_memories (user_id, universe)
+    WHERE valid_until IS NULL;
+CREATE INDEX IF NOT EXISTS idx_memories_emb ON user_memories
+    USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64);

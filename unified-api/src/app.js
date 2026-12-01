@@ -104,9 +104,9 @@ personaRouter.use((req, res, next) => {
     health: () => rag.health(ragUrl),
     healthDeep: () => rag.healthDeep(ragUrl),
     stats: () => rag.stats(ragUrl),
-    chat: (q, h, u) => rag.chat(ragUrl, q, h, u),
-    chatStream: (q, h, u) => rag.chatStream(ragUrl, q, h, u),
-    agentStream: (q, h, u) => rag.agentStream(ragUrl, q, h, u),
+    chat: (q, h, u, uid) => rag.chat(ragUrl, q, h, u, uid),
+    chatStream: (q, h, u, uid) => rag.chatStream(ragUrl, q, h, u, uid),
+    agentStream: (q, h, u, uid) => rag.agentStream(ragUrl, q, h, u, uid),
   };
   next();
 });

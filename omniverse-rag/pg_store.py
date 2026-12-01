@@ -303,3 +303,188 @@ class PGStore:
 
         sorted_ids = sorted(rrf, key=lambda k: rrf[k], reverse=True)[:pool_size]
         return [id2doc[i] for i in sorted_ids], [id2src[i] for i in sorted_ids]
+
+    # ── Bi-Temporal Long-Term User Memory (pgvector) ──────────────────────────
+
+    def search_memories(
+        self,
+        user_id: str,
+        query_embedding: Optional[list[float]],
+        universe: str = "all",
+        limit: int = 15,
+    ) -> list[dict]:
+        """Return active memories for `user_id` ordered by vector similarity (or recency fallback)."""
+        if self._pool is None or not user_id:
+            return []
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                if query_embedding is not None:
+                    cur.execute(
+                        """
+                        SELECT id::text, universe, memory_type, content, importance,
+                               access_count, last_accessed, valid_from,
+                               1.0 - (embedding <=> %s::vector) AS similarity
+                        FROM user_memories
+                        WHERE user_id = %s
+                          AND valid_until IS NULL
+                          AND embedding IS NOT NULL
+                          AND (%s = 'all' OR universe = 'all' OR universe = %s)
+                        ORDER BY embedding <=> %s::vector
+                        LIMIT %s
+                        """,
+                        (query_embedding, user_id, universe, universe, query_embedding, limit),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT id::text, universe, memory_type, content, importance,
+                               access_count, last_accessed, valid_from,
+                               0.5::float8 AS similarity
+                        FROM user_memories
+                        WHERE user_id = %s
+                          AND valid_until IS NULL
+                          AND (%s = 'all' OR universe = 'all' OR universe = %s)
+                        ORDER BY last_accessed DESC
+                        LIMIT %s
+                        """,
+                        (user_id, universe, universe, limit),
+                    )
+                rows = cur.fetchall()
+        return [
+            {
+                "id"           : r[0],
+                "universe"     : r[1],
+                "memory_type"  : r[2],
+                "content"      : r[3],
+                "importance"   : float(r[4]),
+                "access_count" : int(r[5]),
+                "last_accessed": r[6],
+                "valid_from"   : r[7],
+                "similarity"   : max(0.0, float(r[8] or 0.0)),
+            }
+            for r in rows
+        ]
+
+    def touch_memories(self, memory_ids: list[str]) -> None:
+        if self._pool is None or not memory_ids:
+            return
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE user_memories
+                    SET access_count = access_count + 1, last_accessed = now()
+                    WHERE id = ANY(%s::uuid[])
+                    """,
+                    (memory_ids,),
+                )
+            conn.commit()
+
+    def add_memory(
+        self,
+        user_id: str,
+        universe: str,
+        memory_type: str,
+        content: str,
+        importance: float,
+        embedding: Optional[list[float]],
+    ) -> Optional[str]:
+        if self._pool is None or not user_id or not content.strip():
+            return None
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO user_memories (user_id, universe, memory_type, content, importance, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    RETURNING id::text
+                    """,
+                    (user_id, universe or "all", memory_type or "fact",
+                     content.strip(), float(importance), embedding),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return row[0] if row else None
+
+    def close_memory(self, memory_id: str, user_id: str) -> bool:
+        """Soft-close (supersede/delete) a memory via bi-temporal valid_until."""
+        if self._pool is None or not memory_id or not user_id:
+            return False
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE user_memories
+                    SET valid_until = now()
+                    WHERE id = %s::uuid AND user_id = %s AND valid_until IS NULL
+                    """,
+                    (memory_id, user_id),
+                )
+                changed = cur.rowcount > 0
+            conn.commit()
+        return changed
+
+    def clear_memories(self, user_id: str, universe: Optional[str] = None) -> int:
+        if self._pool is None or not user_id:
+            return 0
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                if universe:
+                    cur.execute(
+                        "UPDATE user_memories SET valid_until = now() WHERE user_id = %s AND universe = %s AND valid_until IS NULL",
+                        (user_id, universe),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE user_memories SET valid_until = now() WHERE user_id = %s AND valid_until IS NULL",
+                        (user_id,),
+                    )
+                count = cur.rowcount
+            conn.commit()
+        return count
+
+    def list_memories(
+        self,
+        user_id: str,
+        universe: Optional[str] = None,
+        include_inactive: bool = False,
+        limit: int = 50,
+    ) -> list[dict]:
+        if self._pool is None or not user_id:
+            return []
+        where = ["user_id = %s"]
+        params: list = [user_id]
+        if not include_inactive:
+            where.append("valid_until IS NULL")
+        if universe and universe != "all":
+            where.append("(universe = 'all' OR universe = %s)")
+            params.append(universe)
+        params.append(limit)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT id::text, universe, memory_type, content, importance,
+                           access_count, last_accessed, valid_from, valid_until
+                    FROM user_memories
+                    WHERE {' AND '.join(where)}
+                    ORDER BY last_accessed DESC
+                    LIMIT %s
+                    """,
+                    params,
+                )
+                rows = cur.fetchall()
+        return [
+            {
+                "id"           : r[0],
+                "universe"     : r[1],
+                "memory_type"  : r[2],
+                "content"      : r[3],
+                "importance"   : float(r[4]),
+                "access_count" : int(r[5]),
+                "last_accessed": r[6].isoformat() if r[6] else None,
+                "valid_from"   : r[7].isoformat() if r[7] else None,
+                "valid_until"  : r[8].isoformat() if r[8] else None,
+            }
+            for r in rows
+        ]

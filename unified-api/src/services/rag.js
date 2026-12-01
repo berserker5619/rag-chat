@@ -47,29 +47,35 @@ function getClient(ragUrl) {
 }
 
 const trim        = hist => hist.map(m => ({ role: m.role, content: m.content.slice(0, 9000) }));
-const withUniverse = (body, u) => u ? { ...body, universe: u } : body;
+const buildBody   = (q, hist, u, userId) => {
+  const body = { question: q, history: trim(hist) };
+  if (u) body.universe = u;
+  if (userId) body.user_id = String(userId);
+  return body;
+};
 const call        = (ragUrl, fn) => getBreaker(ragUrl).fire(fn);
 
 module.exports = {
   health    : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health').then(r => r.data)),
   healthDeep: (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health/deep').then(r => r.data)),
   stats     : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/stats').then(r => r.data)),
-  chat      : (ragUrl, q, hist, u = null) => call(ragUrl, () => getClient(ragUrl).post('/chat', withUniverse({ question: q, history: trim(hist) }, u)).then(r => r.data)),
+  chat      : (ragUrl, q, hist, u = null, userId = null) =>
+    call(ragUrl, () => getClient(ragUrl).post('/chat', buildBody(q, hist, u, userId)).then(r => r.data)),
 
-  chatStream: (ragUrl, q, hist = [], u = null) =>
+  chatStream: (ragUrl, q, hist = [], u = null, userId = null) =>
     call(ragUrl, () =>
       getClient(ragUrl).post(
         '/chat/stream',
-        withUniverse({ question: q, history: trim(hist) }, u),
+        buildBody(q, hist, u, userId),
         { responseType: 'stream', timeout: 120000 }
       ).then(r => r.data)
     ),
 
-  agentStream: (ragUrl, q, hist = [], u = null) =>
+  agentStream: (ragUrl, q, hist = [], u = null, userId = null) =>
     call(ragUrl, () =>
       getClient(ragUrl).post(
         '/agent/stream',
-        withUniverse({ question: q, history: trim(hist) }, u),
+        buildBody(q, hist, u, userId),
         { responseType: 'stream', timeout: 600000 }
       ).then(r => r.data)
     ),

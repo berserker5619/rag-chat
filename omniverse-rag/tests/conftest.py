@@ -57,6 +57,69 @@ class FakePGStore:
         srcs = [f"[{continuity_label(r['continuity'])}] {r['source']}" for r in matched[:pool_size]]
         return docs, srcs
 
+    # Memory methods matching PGStore
+    def _init_mem(self):
+        if not hasattr(self, "_memories"):
+            self._memories = []
+            self._mem_seq = 0
+
+    def search_memories(self, user_id, query_embedding=None, universe="all", limit=15):
+        self._init_mem()
+        out = [
+            m for m in self._memories
+            if m["user_id"] == user_id
+            and m["valid_until"] is None
+            and (universe == "all" or m["universe"] in ("all", universe))
+        ]
+        return out[:limit]
+
+    def touch_memories(self, memory_ids):
+        self._init_mem()
+        for m in self._memories:
+            if m["id"] in memory_ids:
+                m["access_count"] += 1
+
+    def add_memory(self, user_id, universe, memory_type, content, importance, embedding):
+        self._init_mem()
+        self._mem_seq += 1
+        mid = f"mem-{self._mem_seq}"
+        self._memories.append({
+            "id": mid, "user_id": user_id, "universe": universe,
+            "memory_type": memory_type, "content": content,
+            "importance": importance, "embedding": embedding,
+            "access_count": 0, "last_accessed": None,
+            "valid_from": "2026-12-01T00:00:00Z", "valid_until": None,
+            "similarity": 0.9,
+        })
+        return mid
+
+    def close_memory(self, memory_id, user_id):
+        self._init_mem()
+        for m in self._memories:
+            if m["id"] == memory_id and m["user_id"] == user_id and m["valid_until"] is None:
+                m["valid_until"] = "2026-12-01T01:00:00Z"
+                return True
+        return False
+
+    def clear_memories(self, user_id, universe=None):
+        self._init_mem()
+        n = 0
+        for m in self._memories:
+            if m["user_id"] == user_id and m["valid_until"] is None:
+                if universe is None or m["universe"] == universe:
+                    m["valid_until"] = "2026-12-01T01:00:00Z"
+                    n += 1
+        return n
+
+    def list_memories(self, user_id, universe=None, include_inactive=False, limit=50):
+        self._init_mem()
+        return [
+            m for m in self._memories
+            if m["user_id"] == user_id
+            and (include_inactive or m["valid_until"] is None)
+            and (not universe or universe == "all" or m["universe"] in ("all", universe))
+        ][:limit]
+
 
 @pytest.fixture(autouse=True)
 def reset_state():

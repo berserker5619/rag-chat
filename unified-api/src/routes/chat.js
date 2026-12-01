@@ -16,8 +16,9 @@ router.post('/', async (req, res) => {
   if (error) return res.status(400).json({ error: error.details.map(d => d.message).join('; ') });
 
   const { question, history, universe } = value;
+  const userId = req.session?.userId || req.deviceId || null;
   try {
-    const result = await req.rag.chat(question, history, universe);
+    const result = await req.rag.chat(question, history, universe, userId);
     res.json(result);
   } catch (err) {
     const isOpen = err.message?.includes('open');

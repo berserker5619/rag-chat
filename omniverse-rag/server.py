@@ -39,6 +39,12 @@ from config import (
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 from continuity import continuity_label
+from memory import (
+    extract_and_reconcile,
+    format_memories_block,
+    recall_memories,
+    rewrite_query,
+)
 from pg_store import PGStore
 from tools import init_tools
 from agent import run_agent
@@ -170,6 +176,7 @@ class ChatRequest(BaseModel):
     history   : List[Message]            = Field(default_factory=list)
     universe  : Optional[VALID_UNIVERSE] = Field(default="all")
     continuity: Optional[str]            = Field(default=None)
+    user_id   : Optional[str]            = Field(default=None, max_length=128)
 
     @field_validator("history")
     @classmethod
@@ -292,15 +299,18 @@ def _retrieve_planned(question: str, universe: str = "all",
 # ── Prompt & LLM generation ───────────────────────────────────────────────────
 
 def build_prompt(question: str, chunks: list[str], sources: list[str],
-                 history: list[dict], plan: dict) -> str:
+                 history: list[dict], plan: dict,
+                 memories: Optional[list[dict]] = None) -> str:
     context = "\n\n".join(
         f"[Source: {src}]\n{chunk}" for chunk, src in zip(chunks, sources)
     )
     hist_block = ""
     if history:
         hist_block = "\nRecent conversation:\n" + "\n".join(
-            f"{m['role']}: {m['content']}" for m in history[-3:]
+            f"{m['role']}: {m['content']}" for m in history[-4:]
         ) + "\n"
+
+    mem_block = format_memories_block(memories or [])
 
     dialectic_note = ""
     if plan.get("mode") == "dialectic":
@@ -313,13 +323,59 @@ def build_prompt(question: str, chunks: list[str], sources: list[str],
     return f"""You are Omniverse, a comprehensive encyclopedia AI for Star Wars, Marvel, and DC — covering characters, storylines, comics, movies, planets, teams, powers, technology, and lore.
 Answer thoroughly using ONLY the retrieved wiki excerpts below.
 When facts come from different continuities (e.g. Star Wars Canon vs Legends, Marvel Earth-616 vs MCU, DC Prime Earth vs Elseworlds), keep them clearly attributed and never blend timelines.
-{dialectic_note}{hist_block}
+{dialectic_note}{mem_block}{hist_block}
 Question: {question}
 
 Retrieved context:
 {context}
 
 Answer:"""
+
+
+def _generate_short(prompt: str, max_tokens: int = 200) -> str:
+    """Fast low-temperature helper for query rewriting and memory extraction."""
+    messages = [{"role": "user", "content": prompt}]
+
+    def primary():
+        r = groq_client.chat.completions.create(
+            model=CHAT_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+        )
+        return (r.choices[0].message.content or "").strip()
+
+    def fallback():
+        if _fallback_client is None:
+            raise RuntimeError("Fallback client not configured")
+        r = _fallback_client.chat.completions.create(
+            model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
+        )
+        return (r.choices[0].message.content or "").strip()
+
+    res = _with_fallback(primary, fallback if _fallback_client else None)
+    return res if isinstance(res, str) else ""
+
+
+def _schedule_memory_update(user_id: Optional[str], universe: str,
+                            user_msg: str, assistant_msg: str) -> None:
+    if not user_id or store is None or not assistant_msg:
+        return
+
+    def _bg():
+        try:
+            ops = extract_and_reconcile(
+                store=store,
+                user_id=user_id,
+                universe=universe,
+                user_msg=user_msg,
+                assistant_msg=assistant_msg,
+                llm_fn=_generate_short,
+                embed_fn=_embed_query,
+            )
+            if ops:
+                log.info(f"[Memory] user={user_id[:8]} ops={ops}")
+        except Exception as e:
+            log.warning(f"[Memory] background reconcile failed: {e}")
+
+    executor.submit(_bg)
 
 
 def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
@@ -446,6 +502,34 @@ async def continuities(universe: Optional[str] = None, limit: int = 100):
     }
 
 
+@app.get("/memories")
+async def get_memories(user_id: str, universe: Optional[str] = None, include_inactive: bool = False):
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
+    return {
+        "user_id" : user_id,
+        "memories": store.list_memories(user_id=user_id, universe=universe, include_inactive=include_inactive),
+    }
+
+
+@app.delete("/memories/{memory_id}")
+async def delete_memory(memory_id: str, user_id: str):
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
+    closed = store.close_memory(memory_id, user_id)
+    if not closed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found")
+    return {"ok": True, "id": memory_id}
+
+
+@app.delete("/memories")
+async def clear_user_memories(user_id: str, universe: Optional[str] = None):
+    if store is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
+    count = store.clear_memories(user_id=user_id, universe=universe)
+    return {"ok": True, "cleared": count}
+
+
 @app.post("/chat")
 async def chat(req: ChatRequest, request: Request):
     if not check_rate_limit(_safe_ip(request)):
@@ -454,12 +538,24 @@ async def chat(req: ChatRequest, request: Request):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
-    loop = asyncio.get_running_loop()
+    history  = [m.model_dump() for m in req.history]
+    loop     = asyncio.get_running_loop()
+
+    # Layer 1: Contextual query rewriting for follow-up turns
+    search_q = await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
+
+    # Wiki retrieval + Layer 3 long-term pgvector memory recall
     chunks, sources, plan = await loop.run_in_executor(
-        executor, lambda: _retrieve_planned(req.question, universe, req.continuity),
+        executor, lambda: _retrieve_planned(search_q, universe, req.continuity),
     )
-    history = [m.model_dump() for m in req.history]
-    prompt  = build_prompt(req.question, chunks, sources, history, plan)
+    memories: list[dict] = []
+    if req.user_id:
+        q_emb = await loop.run_in_executor(executor, _embed_query, search_q)
+        memories = await loop.run_in_executor(
+            executor, lambda: recall_memories(store, req.user_id, q_emb, universe=universe),
+        )
+
+    prompt = build_prompt(req.question, chunks, sources, history, plan, memories=memories)
 
     try:
         answer = await asyncio.wait_for(
@@ -469,11 +565,16 @@ async def chat(req: ChatRequest, request: Request):
     except asyncio.TimeoutError:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Generation timed out")
 
+    # Background Mem0-style extraction & reconciliation (zero added latency)
+    _schedule_memory_update(req.user_id, universe, req.question, answer)
+
     return {
         "request_id"     : str(uuid.uuid4())[:8],
         "answer"         : answer,
         "sources"        : list(dict.fromkeys(sources))[:5],
         "retrieval_plan" : plan,
+        "rewritten_query": search_q if search_q != req.question else None,
+        "memories_used"  : len(memories),
         "timestamp"      : datetime.now().isoformat(),
     }
 
@@ -486,17 +587,27 @@ async def chat_stream(req: ChatRequest, request: Request):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
 
     universe = req.universe or "all"
-    loop = asyncio.get_running_loop()
+    history  = [m.model_dump() for m in req.history]
+    loop     = asyncio.get_running_loop()
+
+    search_q = await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
     chunks, sources, plan = await loop.run_in_executor(
-        executor, lambda: _retrieve_planned(req.question, universe, req.continuity),
+        executor, lambda: _retrieve_planned(search_q, universe, req.continuity),
     )
-    history        = [m.model_dump() for m in req.history]
-    prompt         = build_prompt(req.question, chunks, sources, history, plan)
+    memories: list[dict] = []
+    if req.user_id:
+        q_emb = await loop.run_in_executor(executor, _embed_query, search_q)
+        memories = await loop.run_in_executor(
+            executor, lambda: recall_memories(store, req.user_id, q_emb, universe=universe),
+        )
+
+    prompt         = build_prompt(req.question, chunks, sources, history, plan, memories=memories)
     unique_sources = list(dict.fromkeys(sources))[:5]
 
     async def stream_gen():
         yield _sse({"type": "sources", "sources": unique_sources})
         q: asyncio.Queue = asyncio.Queue()
+        collected_tokens: list[str] = []
 
         def _run():
             try:
@@ -505,6 +616,7 @@ async def chat_stream(req: ChatRequest, request: Request):
                     for chunk in stream:
                         token = chunk.choices[0].delta.content
                         if token:
+                            collected_tokens.append(token)
                             loop.call_soon_threadsafe(q.put_nowait, ("token", token))
             except Exception as e:
                 log.error(f"Stream error: {e}")
@@ -531,6 +643,8 @@ async def chat_stream(req: ChatRequest, request: Request):
                 yield _sse({"type": "error", "message": payload})
                 return
             yield _sse({"type": "token", "token": payload})
+        if collected_tokens:
+            _schedule_memory_update(req.user_id, universe, req.question, "".join(collected_tokens))
         yield _sse({"type": "done"})
 
     return StreamingResponse(
