@@ -84,7 +84,9 @@
             <span class="tips-emoji">{{ activeUniverse.emoji || '💡' }}</span>
             <span class="tips-label">
               {{ persona.hasUniverses
-                ? (activeUniverse.label === 'All' ? 'Ask anything anime & manga' : 'Ask about ' + activeUniverse.label)
+                ? (activeUniverse.label === 'All'
+                    ? (persona.appId === 'omniverse' ? 'Ask anything across Star Wars, Marvel & DC' : 'Ask anything anime & manga')
+                    : 'Ask about ' + activeUniverse.label)
                 : (agentMode ? 'AGENT QUERIES' : 'SAMPLE QUERIES') }}
             </span>
           </span>
@@ -128,16 +130,27 @@
           </div>
         </div>
 
-        <!-- Assistant message -->
+        <!-- Assistant message — full-width editorial card matching intro -->
         <div *ngIf="msg.role === 'assistant' && msg.id !== 'welcome'" class="message-row assistant-row">
-
-          <div class="avatar" [class.agent-avatar]="msg.agentMode">
-            <span>{{ msg.agentMode ? '⚡' : '🤖' }}</span>
-          </div>
 
           <div class="message assistant-message"
                [class.streaming]="msg.streaming"
                [class.agent-message]="msg.agentMode">
+
+            <!-- Compact card header -->
+            <div class="assistant-header">
+              <div class="assistant-identity">
+                <span class="avatar" [class.agent-avatar]="msg.agentMode">
+                  {{ msg.agentMode ? '⚡' : '✦' }}
+                </span>
+                <span class="assistant-name">
+                  {{ persona.appId === 'omniverse' ? 'Omniverse' : (persona.appId === 'otakuai' ? 'OtakuAI' : 'Dark Archive') }}
+                </span>
+                <span *ngIf="msg.agentMode" class="agent-badge">Agent</span>
+                <span *ngIf="msg.streaming" class="streaming-badge">Generating…</span>
+              </div>
+              <span *ngIf="!msg.streaming" class="time">{{ formatTime(msg.timestamp) }}</span>
+            </div>
 
             <!-- Thinking indicator -->
             <div *ngIf="msg.streaming && !msg.content && !msg.agentSteps?.length" class="thinking">
@@ -223,16 +236,18 @@
 
             <!-- Message actions -->
             <div *ngIf="msg.content && !msg.streaming" class="message-actions">
-              <span class="time">{{ formatTime(msg.timestamp) }}</span>
-              <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)">
-                <ion-icon slot="icon-only"
-                  [name]="chatService.isBookmarked(msg.id) ? 'star' : 'star-outline'"
-                  [class.star-active]="chatService.isBookmarked(msg.id)">
-                </ion-icon>
-              </ion-button>
-              <ion-button fill="clear" size="small" (click)="copy(msg.content)">
-                <ion-icon name="copy-outline" slot="icon-only"></ion-icon>
-              </ion-button>
+              <span class="actions-hint">Tap a source to copy</span>
+              <div class="actions-buttons">
+                <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)" aria-label="Bookmark">
+                  <ion-icon slot="icon-only"
+                    [name]="chatService.isBookmarked(msg.id) ? 'star' : 'star-outline'"
+                    [class.star-active]="chatService.isBookmarked(msg.id)">
+                  </ion-icon>
+                </ion-button>
+                <ion-button fill="clear" size="small" (click)="copy(msg.content)" aria-label="Copy answer">
+                  <ion-icon name="copy-outline" slot="icon-only"></ion-icon>
+                </ion-button>
+              </div>
             </div>
 
           </div>
@@ -257,7 +272,9 @@
       <ion-textarea
         #inputField
         [(ngModel)]="query"
-        [placeholder]="agentMode ? 'Ask a complex question...' : 'Ask anything anime & manga...'"
+        [placeholder]="agentMode
+          ? 'Ask a complex multi-step question...'
+          : (persona.appId === 'omniverse' ? 'Ask anything across Star Wars, Marvel & DC...' : 'Ask anything anime & manga...')"
         [rows]="1"
         [autoGrow]="true"
         [maxlength]="500"

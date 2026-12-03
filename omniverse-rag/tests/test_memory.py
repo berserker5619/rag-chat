@@ -118,3 +118,66 @@ def test_memories_crud_and_chat_injection(monkeypatch, fake_pg_store):
     r3 = client.delete(f"/memories/{mid}?user_id=user-42")
     assert r3.status_code == 200
     assert client.get("/memories?user_id=user-42").json()["memories"] == []
+    # Deleting again -> 404
+    assert client.delete(f"/memories/{mid}?user_id=user-42").status_code == 404
+
+
+def test_rewrite_query_falls_back_on_error_or_empty():
+    hist = [{"role": "user", "content": "Who is Batman?"}]
+    assert rewrite_query("What is his car?", hist, lambda _p, _m: (_ for _ in ()).throw(RuntimeError("boom"))) == "What is his car?"
+    assert rewrite_query("What is his car?", hist, lambda _p, _m: "   ") == "What is his car?"
+
+
+def test_reconciler_noop_markdown_fences_and_trivia_skip(fake_pg_store):
+    embed_fn = lambda _t: [0.1] * 4
+    # Plain trivia -> [] -> zero writes
+    ops_empty = extract_and_reconcile(
+        fake_pg_store, "u2", "marvel",
+        "When was Iron Man released?", "2008.",
+        llm_fn=lambda _p, _m: "[]",
+        embed_fn=embed_fn,
+    )
+    assert ops_empty == []
+
+    # Fenced JSON + unknown memory_type normalized to 'fact'
+    ops_add = extract_and_reconcile(
+        fake_pg_store, "u2", "marvel",
+        "I love Spider-Man", "Great!",
+        llm_fn=lambda _p, _m: '```json\n[{"memory_type": "weird", "content": "Loves Spider-Man", "importance": 0.8}]\n```',
+        embed_fn=embed_fn,
+    )
+    assert ops_add[0]["action"] == "ADD"
+    assert fake_pg_store.list_memories("u2")[0]["memory_type"] == "fact"
+
+    # NOOP leaves memory count unchanged
+    calls = iter([
+        json.dumps([{"memory_type": "fact", "content": "Likes Spider-Man", "importance": 0.8}]),
+        json.dumps({"action": "NOOP", "target_id": None, "content": None}),
+    ])
+    ops_noop = extract_and_reconcile(
+        fake_pg_store, "u2", "marvel",
+        "Spider-Man is awesome", "Agreed!",
+        llm_fn=lambda _p, _m: next(calls),
+        embed_fn=embed_fn,
+    )
+    assert ops_noop[0]["action"] == "NOOP"
+    assert len(fake_pg_store.list_memories("u2")) == 1
+
+
+def test_recall_memories_universe_isolation_and_clear_endpoint(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
+    fake_pg_store.add_memory("u3", "starwars", "preference", "Prefers Legends", 0.9, [0.1])
+    fake_pg_store.add_memory("u3", "marvel", "preference", "Prefers Earth-616", 0.9, [0.1])
+    fake_pg_store.add_memory("u3", "all", "preference", "Likes short answers", 0.8, [0.1])
+
+    sw_mems = recall_memories(fake_pg_store, "u3", [0.1], universe="starwars")
+    contents = {m["content"] for m in sw_mems}
+    assert "Prefers Legends" in contents
+    assert "Likes short answers" in contents
+    assert "Prefers Earth-616" not in contents
+
+    # DELETE /memories?user_id=u3&universe=marvel clears only marvel
+    r = client.delete("/memories?user_id=u3&universe=marvel")
+    assert r.status_code == 200
+    assert r.json()["cleared"] == 1
+    assert len(fake_pg_store.list_memories("u3")) == 2
