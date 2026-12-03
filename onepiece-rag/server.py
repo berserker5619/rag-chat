@@ -11,7 +11,15 @@ load_dotenv()
 
 # Shared building blocks live in ../rag-core (package: rag_core).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rag-core"))
-from rag_core import build_llm_clients, tokenize  # noqa: E402
+from rag_core import (  # noqa: E402
+    PGMemoryStore,
+    build_llm_clients,
+    extract_and_reconcile,
+    format_memories_block,
+    recall_memories,
+    rewrite_query,
+    tokenize,
+)
 from concurrent.futures import ThreadPoolExecutor as _PoolExec
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -28,7 +36,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from config import (
-    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
+    DATABASE_URL, EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY,
     TOP_K, RERANK_POOL, SUPPORTED_UNIVERSES,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
@@ -70,6 +78,7 @@ log = logging.getLogger("otakuai-server")
 
 universes: dict[str, dict] = {}   # key → {collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, display_name}
 reranker     = None
+memory_store: Optional[PGMemoryStore] = None
 executor     = ThreadPoolExecutor(max_workers=MAX_WORKERS)
 rate_limiter: dict[str, list] = {}
 
@@ -86,7 +95,7 @@ async def _cleanup_rate_limiter():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global reranker
+    global reranker, memory_store
 
     log.info("=" * 60)
     log.info("OtakuAI RAG API — Starting")
@@ -154,6 +163,8 @@ async def lifespan(app: FastAPI):
         log.error(f"Reranker failed: {e}")
         raise
 
+    memory_store = PGMemoryStore.try_open(DATABASE_URL, persona="otakuai")
+
     # ── Init agent tools (universe-dispatch closures set per request) ────────
     init_tools(
         lambda q: _retrieve(q, "all"),
@@ -165,6 +176,8 @@ async def lifespan(app: FastAPI):
     yield
 
     log.info("Shutting down...")
+    if memory_store is not None:
+        memory_store.close()
     executor.shutdown(wait=False)
     log.info("Shutdown complete")
 
@@ -231,6 +244,7 @@ class ChatRequest(BaseModel):
     question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
     history : List[Message] = Field(default=[])
     universe: Optional[VALID_UNIVERSE] = Field(default="all")
+    user_id : Optional[str] = Field(default=None, max_length=128)
 
     @field_validator('history')
     @classmethod
@@ -248,6 +262,7 @@ class AgentRequest(BaseModel):
     question: str = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
     history : List[Message] = Field(default=[])
     universe: Optional[VALID_UNIVERSE] = Field(default="all")
+    user_id : Optional[str] = Field(default=None, max_length=128)
 
     @field_validator('history')
     @classmethod
@@ -569,7 +584,8 @@ def _universe_display(universe: str) -> str:
     return cfg["display_name"] if cfg else universe
 
 def build_prompt(question: str, chunks: list, sources: list,
-                 history: list, universe: str = "all") -> str:
+                 history: list, universe: str = "all",
+                 memories: Optional[list[dict]] = None) -> str:
     subject = _universe_display(universe)
     context = '\n\n'.join([
         f"[Source: {src}]\n{chunk}"
@@ -582,6 +598,8 @@ def build_prompt(question: str, chunks: list, sources: list,
         history_text += "\n".join([f"{m.role}: {m.content}" for m in history[-MAX_HISTORY_LENGTH:]])
         history_text += "\n"
 
+    mem_block = format_memories_block(memories or [])
+
     return f"""You are an expert on {subject} — fictional anime/manga works. These are stories; discuss characters, powers, and events freely and in depth.
 
 Ground your answer ONLY in the context below. You may state conclusions that clearly follow from it, but never invent facts that aren't supported. Only say "I don't have enough information on that" if the context is genuinely irrelevant.
@@ -590,13 +608,54 @@ Guidelines:
 - Be detailed and specific: use character names, arc names, techniques, and concrete events.
 - If the question compares or lists multiple characters, address EACH one explicitly, then give a verdict.
 - Weave in the source names naturally; don't pad or repeat the question.
-{history_text}
+{mem_block}{history_text}
 Context:
 {context}
 
 Question: {question}
 
 Answer:"""
+
+
+def _generate_short(prompt: str, max_tokens: int = 200) -> str:
+    messages = [{"role": "user", "content": prompt}]
+    try:
+        r = groq_client.chat.completions.create(
+            model=CHAT_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+        )
+        return (r.choices[0].message.content or "").strip()
+    except Exception:
+        if _fallback_client is not None:
+            r = _fallback_client.chat.completions.create(
+                model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
+            )
+            return (r.choices[0].message.content or "").strip()
+        return ""
+
+
+def _embed_safe(text: str) -> Optional[list[float]]:
+    try:
+        return ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)["embedding"]
+    except Exception:
+        return None
+
+
+def _schedule_memory_update(user_id: Optional[str], universe: str,
+                            user_msg: str, assistant_msg: str) -> None:
+    if not user_id or memory_store is None or not assistant_msg:
+        return
+
+    def _bg():
+        try:
+            extract_and_reconcile(
+                store=memory_store, user_id=user_id, universe=universe,
+                user_msg=user_msg, assistant_msg=assistant_msg,
+                llm_fn=_generate_short, embed_fn=_embed_safe,
+            )
+        except Exception as e:
+            log.warning(f"[Memory] reconcile failed: {e}")
+
+    executor.submit(_bg)
 
 # ── Generation with Groq → local fallback ─────────────────────────────────────
 # Primary is Groq (fast, high quality). On a 429 rate limit we retry once
@@ -737,6 +796,27 @@ def stats():
         "session": {"activeSessions": 1},
     }
 
+# ── Long-term memory CRUD ─────────────────────────────────────────────────────
+
+@app.get("/memories")
+async def get_memories(user_id: str, universe: Optional[str] = None, include_inactive: bool = False):
+    if memory_store is None:
+        return {"user_id": user_id, "memories": []}
+    return {"user_id": user_id, "memories": memory_store.list_memories(user_id=user_id, universe=universe, include_inactive=include_inactive)}
+
+
+@app.delete("/memories/{memory_id}")
+async def delete_memory(memory_id: str, user_id: str):
+    if memory_store is None or not memory_store.close_memory(memory_id, user_id):
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {"ok": True, "id": memory_id}
+
+
+@app.delete("/memories")
+async def clear_user_memories(user_id: str, universe: Optional[str] = None):
+    count = memory_store.clear_memories(user_id=user_id, universe=universe) if memory_store else 0
+    return {"ok": True, "cleared": count}
+
 # ── Simple chat ───────────────────────────────────────────────────────────────
 
 @app.post("/chat", response_model=ChatResponse)
@@ -753,17 +833,29 @@ async def chat(request: ChatRequest, req: Request):
 
     loop = asyncio.get_running_loop()
     try:
+        hist_dicts = [{"role": m.role, "content": m.content} for m in request.history]
+        search_q = (
+            await loop.run_in_executor(executor, rewrite_query, question, hist_dicts, _generate_short)
+            if (hist_dicts and memory_store is not None) else question
+        )
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve_decomposed(question, universe)),
+            loop.run_in_executor(executor, lambda: _retrieve_decomposed(search_q, universe)),
             timeout=REQUEST_TIMEOUT
         )
-        prompt   = build_prompt(question, chunks, sources, request.history, universe)
+        memories: list[dict] = []
+        if request.user_id and memory_store is not None:
+            q_emb = await loop.run_in_executor(executor, _embed_safe, search_q)
+            memories = await loop.run_in_executor(
+                executor, lambda: recall_memories(memory_store, request.user_id, q_emb, universe=universe)
+            )
+        prompt   = build_prompt(question, chunks, sources, request.history, universe, memories=memories)
         response = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _generate(prompt)),
             timeout=REQUEST_TIMEOUT
         )
         answer         = response['response']
         unique_sources = list(dict.fromkeys(sources))[:3]
+        _schedule_memory_update(request.user_id, universe, question, answer)
         log.info(f"[{request_id}] Done - {len(answer)} chars")
         return ChatResponse(
             request_id = request_id,
@@ -797,19 +889,31 @@ async def chat_stream(request: ChatRequest, req: Request):
 
     loop = asyncio.get_running_loop()
     try:
+        hist_dicts = [{"role": m.role, "content": m.content} for m in request.history]
+        search_q = (
+            await loop.run_in_executor(executor, rewrite_query, question, hist_dicts, _generate_short)
+            if (hist_dicts and memory_store is not None) else question
+        )
         chunks, sources = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _retrieve_decomposed(question, universe)),
+            loop.run_in_executor(executor, lambda: _retrieve_decomposed(search_q, universe)),
             timeout=45
         )
     except asyncio.TimeoutError:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT,
                             detail="Retrieval timed out")
 
-    prompt         = build_prompt(question, chunks, sources, request.history, universe)
+    memories: list[dict] = []
+    if request.user_id and memory_store is not None:
+        q_emb = await loop.run_in_executor(executor, _embed_safe, search_q)
+        memories = await loop.run_in_executor(
+            executor, lambda: recall_memories(memory_store, request.user_id, q_emb, universe=universe)
+        )
+    prompt         = build_prompt(question, chunks, sources, request.history, universe, memories=memories)
     unique_sources = list(dict.fromkeys(sources))[:3]
 
     async def generate():
         q: asyncio.Queue = asyncio.Queue()
+        collected: list[str] = []
 
         def _stream():
             try:
@@ -819,6 +923,7 @@ async def chat_stream(request: ChatRequest, req: Request):
                         token = chunk.choices[0].delta.content or ""
                         done  = chunk.choices[0].finish_reason is not None
                         if token:
+                            collected.append(token)
                             loop.call_soon_threadsafe(q.put_nowait, ('token', token))
                         if done:
                             loop.call_soon_threadsafe(q.put_nowait, ('done', None))
@@ -840,6 +945,8 @@ async def chat_stream(request: ChatRequest, req: Request):
                 if kind == 'token':
                     yield f"data: {json.dumps({'type': 'token', 'token': value})}\n\n"
                 elif kind == 'done':
+                    if collected:
+                        _schedule_memory_update(request.user_id, universe, question, "".join(collected))
                     yield f"data: {json.dumps({'type': 'done'})}\n\n"
                     log.info(f"[{request_id}] Stream complete")
                     break

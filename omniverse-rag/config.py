@@ -1,7 +1,7 @@
 import os
 
 EMBEDDING_MODEL = "nomic-embed-text"
-CHAT_MODEL      = "llama-3.3-70b-versatile"
+CHAT_MODEL      = os.environ.get("CHAT_MODEL", "openai/gpt-oss-120b")
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 
 LLM_BACKEND       = os.environ.get("LLM_BACKEND", "groq").lower()

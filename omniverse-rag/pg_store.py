@@ -325,7 +325,8 @@ class PGStore:
                                access_count, last_accessed, valid_from,
                                1.0 - (embedding <=> %s::vector) AS similarity
                         FROM user_memories
-                        WHERE user_id = %s
+                        WHERE persona = 'omniverse'
+                          AND user_id = %s
                           AND valid_until IS NULL
                           AND embedding IS NOT NULL
                           AND (%s = 'all' OR universe = 'all' OR universe = %s)
@@ -395,8 +396,8 @@ class PGStore:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO user_memories (user_id, universe, memory_type, content, importance, embedding)
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    INSERT INTO user_memories (persona, user_id, universe, memory_type, content, importance, embedding)
+                    VALUES ('omniverse', %s, %s, %s, %s, %s, %s)
                     RETURNING id::text
                     """,
                     (user_id, universe or "all", memory_type or "fact",

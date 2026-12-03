@@ -61,6 +61,11 @@ def _with_fallback(primary, fallback, on_retry=None, retries: int = 1, wait: flo
                 log.warning(f"Groq rate limit persisted — falling back to local model ({_FALLBACK_MODEL})")
                 return fallback()
             raise
+        except _groq.APIError as e:
+            if fallback is not None:
+                log.warning(f"Groq API error ({e}) — falling back to local model ({_FALLBACK_MODEL})")
+                return fallback()
+            raise
 
 
 def _llm_call(prompt: str, on_retry=None) -> str:

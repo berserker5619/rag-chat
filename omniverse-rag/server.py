@@ -391,6 +391,11 @@ def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
                 log.warning(f"Groq rate-limited — falling back to local model ({_FALLBACK_MODEL})")
                 return fallback()
             raise
+        except _groq.APIError as e:
+            if fallback is not None:
+                log.warning(f"Groq API error ({e}) — falling back to local model ({_FALLBACK_MODEL})")
+                return fallback()
+            raise
 
 
 def _generate(prompt: str) -> str:
