@@ -1,62 +1,62 @@
-// Light theme — Cosmic lavender for Omniverse
+// Light theme — Starlight Ivory & Solar Gold for Omniverse
 :root {
   --accent    : var(--c-blue);
-  --accent-dim: #6b21a8;
-  --c-bg       : #f6f3fc;
+  --accent-dim: #b45309;
+  --c-bg       : #f8f7f2;
   --c-surface  : #ffffff;
-  --c-surface-2: #efe7fb;
-  --c-border   : #ddd0f5;
+  --c-surface-2: #f1ede1;
+  --c-border   : #e2d9c0;
 
-  --c-text : #1b1030;
-  --c-muted: #7b6b9a;
+  --c-text : #0f172a;
+  --c-muted: #64748b;
 
-  // Primary accent uses --c-blue token consumed by shared OtakuAI/Omniverse components
-  --c-blue  : #7c3aed;
-  --c-pink  : #db2777;
-  --c-purple: #9333ea;
-  --c-cyan  : #0891b2;
+  // Primary accent uses --c-blue token consumed by shared HomePage components
+  --c-blue  : #b45309;
+  --c-pink  : #e11d48;
+  --c-purple: #4f46e5;
+  --c-cyan  : #0369a1;
 
-  --c-blue-rgb  : 124, 58, 237;
-  --c-pink-rgb  : 219, 39, 119;
-  --c-purple-rgb: 147, 51, 234;
-  --c-cyan-rgb  : 8, 145, 178;
+  --c-blue-rgb  : 180, 83, 9;
+  --c-pink-rgb  : 225, 29, 72;
+  --c-purple-rgb: 79, 70, 229;
+  --c-cyan-rgb  : 3, 105, 161;
 
-  --c-user-from: #7c3aed;
-  --c-user-to  : #0891b2;
+  --c-user-from: #0f172a;
+  --c-user-to  : #b45309;
 
   --ion-background-color    : var(--c-bg);
-  --ion-background-color-rgb: 246, 243, 252;
+  --ion-background-color-rgb: 248, 247, 242;
   --ion-text-color          : var(--c-text);
-  --ion-text-color-rgb      : 27, 16, 48;
+  --ion-text-color-rgb      : 15, 23, 42;
 }
 
-// Dark theme — Deep-space obsidian & holographic violet/cyan
+// Dark theme — Celestial Gold & Deep Nebula for Omniverse
 :root.ion-palette-dark {
   --accent    : var(--c-blue);
-  --accent-dim: #7e22ce;
-  --c-bg       : #0b0616;
-  --c-surface  : #130b24;
-  --c-surface-2: #1c1136;
-  --c-border   : #2b1a52;
+  --accent-dim: #b45309;
+  --c-bg       : #070b18;
+  --c-surface  : #0e1428;
+  --c-surface-2: #161f3d;
+  --c-border   : #243056;
 
-  --c-text : #f2ecff;
-  --c-muted: #8b7ab0;
+  --c-text : #f1f5f9;
+  --c-muted: #8b9ec2;
 
-  --c-blue  : #a855f7;
-  --c-pink  : #ec4899;
-  --c-purple: #c084fc;
-  --c-cyan  : #22d3ee;
+  --c-blue  : #f59e0b;
+  --c-pink  : #fb7185;
+  --c-purple: #818cf8;
+  --c-cyan  : #38bdf8;
 
-  --c-blue-rgb  : 168, 85, 247;
-  --c-pink-rgb  : 236, 72, 153;
-  --c-purple-rgb: 192, 132, 252;
-  --c-cyan-rgb  : 34, 211, 238;
+  --c-blue-rgb  : 245, 158, 11;
+  --c-pink-rgb  : 251, 113, 133;
+  --c-purple-rgb: 129, 140, 248;
+  --c-cyan-rgb  : 56, 189, 248;
 
-  --c-user-from: #9333ea;
-  --c-user-to  : #22d3ee;
+  --c-user-from: #b45309;
+  --c-user-to  : #0369a1;
 
   --ion-background-color    : var(--c-bg);
-  --ion-background-color-rgb: 11, 6, 22;
+  --ion-background-color-rgb: 7, 11, 24;
   --ion-text-color          : var(--c-text);
-  --ion-text-color-rgb      : 242, 236, 255;
+  --ion-text-color-rgb      : 241, 245, 249;
 }

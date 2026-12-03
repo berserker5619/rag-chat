@@ -10,8 +10,8 @@ export const environment = {
     inputPlaceholder : 'Ask anything across Star Wars, Marvel & DC...',
     allUniversesLabel: 'Ask anything across Star Wars, Marvel & DC',
     titleParts       : { pre: 'OMNI', sep: '///', main: 'VERSE', badge: 'MULTIVERSE' },
-    accentColor: '#a855f7',
-    accentDim  : '#6b21a8',
+    accentColor: '#f59e0b',
+    accentDim  : '#b45309',
     welcomeMessage:
 `Welcome to Omniverse!
 

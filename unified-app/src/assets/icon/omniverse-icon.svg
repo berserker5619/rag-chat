@@ -1,21 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="50%" r="60%">
-      <stop offset="0%" stop-color="#22104a"/>
-      <stop offset="100%" stop-color="#0b0616"/>
+    <radialGradient id="nebula-bg" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" stop-color="#172447"/>
+      <stop offset="55%" stop-color="#0b1124"/>
+      <stop offset="100%" stop-color="#050814"/>
     </radialGradient>
-    <linearGradient id="ring1" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#a855f7"/>
-      <stop offset="100%" stop-color="#22d3ee"/>
+    <linearGradient id="solar-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
     </linearGradient>
-    <linearGradient id="ring2" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#ec4899"/>
-      <stop offset="100%" stop-color="#7c3aed"/>
+    <linearGradient id="starlight-cyan" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
     </linearGradient>
+    <radialGradient id="core-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fef3c7" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#f59e0b" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
-  <ellipse cx="64" cy="64" rx="44" ry="18" fill="none" stroke="url(#ring1)" stroke-width="4.5" transform="rotate(-32 64 64)"/>
-  <ellipse cx="64" cy="64" rx="44" ry="18" fill="none" stroke="url(#ring2)" stroke-width="4.5" transform="rotate(32 64 64)"/>
-  <circle cx="64" cy="64" r="14" fill="url(#ring1)"/>
-  <circle cx="64" cy="64" r="6" fill="#f8fafc"/>
+
+  <!-- Deep Nebula Backdrop -->
+  <rect width="256" height="256" rx="56" fill="url(#nebula-bg)"/>
+
+  <!-- Subtle Outer Compass Ring -->
+  <circle cx="128" cy="128" r="98" stroke="#f59e0b" stroke-opacity="0.18" stroke-width="1.5" stroke-dasharray="4 6"/>
+
+  <!-- Soft Core Aura -->
+  <circle cx="128" cy="128" r="54" fill="url(#core-glow)"/>
+
+  <!-- Armillary Ring 1 (Tilted Solar Gold) -->
+  <ellipse cx="128" cy="128" rx="88" ry="34" transform="rotate(-32 128 128)"
+           stroke="url(#solar-gold)" stroke-width="5.5" stroke-linecap="round"/>
+
+  <!-- Armillary Ring 2 (Tilted Starlight Cyan) -->
+  <ellipse cx="128" cy="128" rx="88" ry="34" transform="rotate(32 128 128)"
+           stroke="url(#starlight-cyan)" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Armillary Ring 3 (Vertical Meridian Gold) -->
+  <ellipse cx="128" cy="128" rx="36" ry="86"
+           stroke="url(#solar-gold)" stroke-opacity="0.72" stroke-width="3.5"/>
+
+  <!-- Central 4-Point Multiverse Nexus Star -->
+  <path d="M128 84 L138 118 L172 128 L138 138 L128 172 L118 138 L84 128 L118 118 Z"
+        fill="url(#solar-gold)"/>
+  <circle cx="128" cy="128" r="9" fill="#fffbeb"/>
+
+  <!-- 3 Orbiting Universe Stars (Star Wars, Marvel, DC) -->
+  <circle cx="58" cy="84" r="6.5" fill="#38bdf8"/>
+  <circle cx="58" cy="84" r="11" fill="#38bdf8" fill-opacity="0.22"/>
+
+  <circle cx="198" cy="84" r="6.5" fill="#fbbf24"/>
+  <circle cx="198" cy="84" r="11" fill="#fbbf24" fill-opacity="0.22"/>
+
+  <circle cx="128" cy="214" r="6" fill="#818cf8"/>
+  <circle cx="128" cy="214" r="10.5" fill="#818cf8" fill-opacity="0.24"/>
 </svg>
