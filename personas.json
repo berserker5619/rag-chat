@@ -26,7 +26,7 @@
       "devPort": 8102,
       "devConfig": "omniverse",
       "prodConfig": "production-omniverse",
-      "android": { "applicationId": "com.omniverse.app", "iconSuffix": "omniverse", "launcherBg": "#0D061A" }
+      "android": { "applicationId": "com.omniverse.app", "iconSuffix": "omniverse", "launcherBg": "#070B18" }
     }
   ]
 }
