@@ -557,3 +557,16 @@ First build changed both `namespace` and `applicationId` to `com.darkarchive.app
 - **Armillary Rings + 3-Star Nexus Logo** (`unified-app/src/assets/icon/omniverse-icon.svg`): custom 256×256 vector crest representing Star Wars, Marvel, and DC.
 - **Android Adaptive & Legacy Icons:** Generated all 10 antialiased PNGs (`ic_launcher_foreground_omniverse.png` 108dp + `ic_launcher_omniverse.png` 48dp across `mdpi`–`xxxhdpi`) + `ic_launcher_otakuai.png` restore backups across all 5 densities for `build-apk.ps1`, with `launcherBg: "#070B18"` in `personas.json`.
 - **Mobile CI:** All 3 signed APKs (`darkarchive`, `otakuai`, `omniverse`) verified building green on GitHub Actions (`Build & Sign APK`).
+
+---
+
+### Persona-Driven Appium E2E Suite & 3-App Verification (`bf923a5`, `b9db350`)
+
+- **Persona Config Layer (`unified-e2e/test/helpers/persona.ts`):** Replaced hardcoded OtakuAI/anime strings (`Naruto`, `Luffy`, `One Piece`, `Zoro`) across `wdio.conf.ts` and 14 specs with a central `PERSONAS` map (`omniverse`, `otakuai`, `darkarchive`) driven by `APP_TARGET` (package ID, APK path, sample questions/keywords, universe filter support, theme toggle support).
+- **WebView Targeting (`unified-e2e/test/helpers/context.ts`):** Scoped `switchToWebView()` to `WEBVIEW_${PERSONA.pkg}` instead of picking the first available WebView, preventing cross-app session collisions when all 3 apps are installed on the same device.
+- **Selector & Local LLM Timeout Fixes:**
+  - Updated `03.agent-mode.spec.ts` placeholder assertion to `/complex|deepscan|investigation/i` and `05.chat.spec.ts` timestamp selector to `.assistant-message .time`.
+  - Raised `waitForResponse` timeouts from `60_000`ms to `120_000`ms in `ChatPage.ts` and chat specs (`05`, `07`, `08`, `14`, `15`) to accommodate local CPU `ai/llama3.2` inference (~50–80s).
+  - Note: Android WebView remote debugging requires `assembleDebug` APKs (CI `assembleRelease` APKs only expose `NATIVE_APP`).
+- **Pre-push Hook (`hooks/pre-push`):** Added `--maxWorkers=2` to `unified-app` Jest run to prevent worker OOM crashes when Docker + Android emulator are active simultaneously.
+- **Full 3-App Emulator Verification (`Pixel_9_Pro` / `emulator-5554`):** **59 / 59 spec files passing (100%)** — Omniverse `21/21`, OtakuAI `21/21`, Dark Archive `17/17`.

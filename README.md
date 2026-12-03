@@ -87,7 +87,7 @@ rag-service/         Unified FastAPI :8000 — server, PGVectorStore, generic Re
 rag-core/            Shared Python package — 3-tier pgvector memory, LLM clients, SSE, text utils
 unified-api/         Express :3001 — persona routing, auth, Socket.IO, RAG proxy
 unified-app/         Ionic Angular + Capacitor (1 canonical HomePage, 3 themes, Android builds)
-unified-e2e/         Playwright end-to-end tests
+unified-e2e/         Appium + WebdriverIO Android E2E tests (persona-driven via APP_TARGET)
 docker-compose.yml   Full 5-container stack (postgres, mongo, rag-service, unified-api, web)
 personas.json        Single source of truth for personas (used by CI & local scripts)
 hooks/pre-push       Runs all 4 test suites before every git push
@@ -149,10 +149,21 @@ Open:
 All 4 test suites (**309 tests**) run automatically via `hooks/pre-push` before every `git push`:
 
 ```bash
-cd unified-app && npx jest --config jest.config.js --no-coverage   # 161 tests
-cd unified-api && npx jest --forceExit --no-coverage               #  82 tests
-cd rag-service && python -m pytest -q                              #  50 tests
-cd rag-core    && python -m pytest -q                              #  16 tests
+cd unified-app && npx jest --config jest.config.js --no-coverage --maxWorkers=2  # 161 tests
+cd unified-api && npx jest --forceExit --no-coverage                             #  82 tests
+cd rag-service && python -m pytest -q                                            #  50 tests
+cd rag-core    && python -m pytest -q                                            #  16 tests
+```
+
+### Android E2E Tests (Appium + WebdriverIO)
+
+Run the persona-driven mobile E2E suite against debug APKs (`assembleDebug`, required for Android WebView debugging) on an emulator or device:
+
+```bash
+cd unified-e2e
+APP_TARGET=omniverse   SKIP_INSTALL=1 npx wdio run wdio.conf.ts   # 21 specs
+APP_TARGET=otakuai     SKIP_INSTALL=1 npx wdio run wdio.conf.ts   # 21 specs
+APP_TARGET=darkarchive SKIP_INSTALL=1 npx wdio run wdio.conf.ts   # 17 specs
 ```
 
 ---
