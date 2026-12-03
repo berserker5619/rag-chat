@@ -40,6 +40,13 @@ foundation-rag/scrape_err.txt
 foundation-rag/scrape_log.txt
 foundation-rag/index_progress.json
 
+omniverse-rag/*_data.json
+omniverse-rag/*_chunks.jsonl
+omniverse-rag/*_titles.json
+omniverse-rag/*_scrape_progress.json
+omniverse-rag/*_chroma_db/
+omniverse-rag/index_log.txt
+
 # Node
 node_modules/
 npm-debug.log*
@@ -65,6 +72,7 @@ unified-app/android/app/release/
 *.log
 .DS_Store
 Thumbs.db
+.vscode/
 
 # E2E demo reel — generated recordings & logs (do not commit)
 unified-e2e/demo-recordings/

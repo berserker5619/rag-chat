@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: omniverse-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-omniverse}
+      # Set POSTGRES_PASSWORD in .env to override the local development default
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-omniverse}
+      POSTGRES_DB: ${POSTGRES_DB:-omniverse}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=1GB"
+      - "-c"
+      - "maintenance_work_mem=512MB"
+      - "-c"
+      - "work_mem=32MB"
+    volumes:
+      - omniverse_pgdata:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omniverse} -d ${POSTGRES_DB:-omniverse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  omniverse_pgdata:

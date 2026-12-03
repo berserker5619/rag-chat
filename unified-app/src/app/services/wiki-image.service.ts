@@ -19,6 +19,9 @@ const FANDOM_DOMAINS: Record<string, string> = {
   aot       : 'attackontitan.fandom.com',
   tokyoghoul: 'tokyoghoul.fandom.com',
   deathnote : 'deathnote.fandom.com',
+  starwars  : 'starwars.fandom.com',
+  marvel    : 'marvel.fandom.com',
+  dc        : 'dc.fandom.com',
 };
 
 const LOOKUP_TIMEOUT = 6000;
@@ -61,10 +64,11 @@ export class WikiImageService {
   }
 
   private lookupOne(title: string, universe: string | null): Observable<WikiImage | null> {
-    if (this.persona.appId === 'otakuai') {
+    if (this.persona.appId === 'otakuai' || this.persona.appId === 'omniverse') {
+      const personaKeys = this.persona.universes.map(u => u.key).filter(k => FANDOM_DOMAINS[k]);
       const domains = universe && FANDOM_DOMAINS[universe]
         ? [FANDOM_DOMAINS[universe]]
-        : Object.values(FANDOM_DOMAINS);
+        : personaKeys.map(k => FANDOM_DOMAINS[k]);
       // Try candidate wikis in parallel; take the first that has an image.
       return forkJoin(domains.map(d => this.fromFandom(title, d))).pipe(
         map(res => res.find(x => !!x) || null),

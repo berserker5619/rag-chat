@@ -1,4 +1,4 @@
-import { Pipe, PipeTransform } from '@angular/core';
+import { Pipe, PipeTransform, SecurityContext } from '@angular/core';
 import { marked } from 'marked';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 
@@ -10,6 +10,7 @@ export class MarkdownPipe implements PipeTransform {
     if (!value) return '';
     const raw  = marked.parse(value, { breaks: true }) as string;
     const html = raw.replace(/<\/p>\n<p>/g, '</p><p>');
-    return this.sanitizer.bypassSecurityTrustHtml(html);
+    const safe = this.sanitizer.sanitize(SecurityContext.HTML, html) ?? '';
+    return this.sanitizer.bypassSecurityTrustHtml(safe);
   }
 }

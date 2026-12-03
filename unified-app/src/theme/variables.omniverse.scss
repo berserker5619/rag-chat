@@ -1,0 +1,62 @@
+// Light theme — Cosmic lavender for Omniverse
+:root {
+  --accent    : var(--c-blue);
+  --accent-dim: #6b21a8;
+  --c-bg       : #f6f3fc;
+  --c-surface  : #ffffff;
+  --c-surface-2: #efe7fb;
+  --c-border   : #ddd0f5;
+
+  --c-text : #1b1030;
+  --c-muted: #7b6b9a;
+
+  // Primary accent uses --c-blue token consumed by shared OtakuAI/Omniverse components
+  --c-blue  : #7c3aed;
+  --c-pink  : #db2777;
+  --c-purple: #9333ea;
+  --c-cyan  : #0891b2;
+
+  --c-blue-rgb  : 124, 58, 237;
+  --c-pink-rgb  : 219, 39, 119;
+  --c-purple-rgb: 147, 51, 234;
+  --c-cyan-rgb  : 8, 145, 178;
+
+  --c-user-from: #7c3aed;
+  --c-user-to  : #0891b2;
+
+  --ion-background-color    : var(--c-bg);
+  --ion-background-color-rgb: 246, 243, 252;
+  --ion-text-color          : var(--c-text);
+  --ion-text-color-rgb      : 27, 16, 48;
+}
+
+// Dark theme — Deep-space obsidian & holographic violet/cyan
+:root.ion-palette-dark {
+  --accent    : var(--c-blue);
+  --accent-dim: #7e22ce;
+  --c-bg       : #0b0616;
+  --c-surface  : #130b24;
+  --c-surface-2: #1c1136;
+  --c-border   : #2b1a52;
+
+  --c-text : #f2ecff;
+  --c-muted: #8b7ab0;
+
+  --c-blue  : #a855f7;
+  --c-pink  : #ec4899;
+  --c-purple: #c084fc;
+  --c-cyan  : #22d3ee;
+
+  --c-blue-rgb  : 168, 85, 247;
+  --c-pink-rgb  : 236, 72, 153;
+  --c-purple-rgb: 192, 132, 252;
+  --c-cyan-rgb  : 34, 211, 238;
+
+  --c-user-from: #9333ea;
+  --c-user-to  : #22d3ee;
+
+  --ion-background-color    : var(--c-bg);
+  --ion-background-color-rgb: 11, 6, 22;
+  --ion-text-color          : var(--c-text);
+  --ion-text-color-rgb      : 242, 236, 255;
+}

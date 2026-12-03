@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -11,24 +12,34 @@ load_dotenv()
 
 # Shared building blocks live in ../rag-core (package: rag_core).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rag-core"))
-from rag_core import build_llm_clients, sse as _sse, tokenize  # noqa: E402
+from rag_core import (  # noqa: E402
+    PGMemoryStore,
+    build_llm_clients,
+    extract_and_reconcile,
+    format_memories_block,
+    recall_memories,
+    rewrite_query,
+    sse as _sse,
+    tokenize,
+)
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
-from typing import List
+from typing import List, Optional
 
 import ollama
 import chromadb
+import groq
 from groq import RateLimitError, APITimeoutError, APIConnectionError, APIStatusError
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from config import (
-    EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, RERANK_POOL, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
+    DATABASE_URL, EMBEDDING_MODEL, CHAT_MODEL, GROQ_API_KEY, TOP_K, RERANK_POOL, CHROMA_DIR, COLLECTION_NAME, DATA_FILE,
     LLM_BACKEND, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
 )
 
@@ -38,6 +49,7 @@ _llm = build_llm_clients(
 )
 groq_client      = _llm.client
 CHAT_MODEL       = _llm.chat_model
+MEMORY_MODEL     = os.getenv("MEMORY_MODEL", CHAT_MODEL)
 _fallback_client = _llm.fallback_client
 _FALLBACK_MODEL  = _llm.fallback_model
 from tools import init_tools
@@ -65,8 +77,24 @@ bm25_docs     = []
 bm25_ids      = []
 bm25_sources  = []
 reranker      = None
+memory_store: Optional[PGMemoryStore] = None
 executor      = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+memory_executor = ThreadPoolExecutor(max_workers=1)
 rate_limiter  = defaultdict(list)
+
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "").strip()
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:3001,http://localhost:8100,http://localhost:8101").split(",")
+    if o.strip()
+]
+
+
+def _verify_internal_token(x_internal_token: str | None = Header(default=None, alias="X-Internal-Token")) -> None:
+    if not INTERNAL_API_TOKEN:
+        return
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, INTERNAL_API_TOKEN):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def _safe_ip(request: Request) -> str:
@@ -87,7 +115,7 @@ async def _cleanup_rate_limiter():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global db_collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, reranker
+    global db_collection, bm25_index, bm25_docs, bm25_ids, bm25_sources, reranker, memory_store
 
     log.info("=" * 60)
     log.info("Foundation RAG API — Starting (VOID / Dark Archive)")
@@ -126,6 +154,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         log.warning(f"Reranker unavailable: {e}")
 
+    memory_store = PGMemoryStore.try_open(DATABASE_URL, persona="darkarchive")
     init_tools(_retrieve, _lookup)
     log.info("Tools initialized")
     asyncio.create_task(_cleanup_rate_limiter())
@@ -133,7 +162,10 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    if memory_store is not None:
+        memory_store.close()
     executor.shutdown(wait=False)
+    memory_executor.shutdown(wait=False)
     log.info("Foundation server shutting down")
 
 
@@ -141,7 +173,7 @@ app = FastAPI(title="Foundation RAG API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins     = ["*"],
+    allow_origins     = CORS_ORIGINS,
     allow_credentials = True,
     allow_methods     = ["*"],
     allow_headers     = ["*"],
@@ -300,7 +332,8 @@ def _lookup(name: str) -> tuple[list, list]:
 
 # ── Prompt building ───────────────────────────────────────────────────────────
 
-def build_prompt(question: str, chunks: list, sources: list, history: list) -> str:
+def build_prompt(question: str, chunks: list, sources: list, history: list,
+                 memories: Optional[list[dict]] = None) -> str:
     context = "\n\n".join([
         f"[Document: {src}]\n{chunk}"
         for chunk, src in zip(chunks, sources)
@@ -312,18 +345,77 @@ def build_prompt(question: str, chunks: list, sources: list, history: list) -> s
         history_text += "\n".join([f"{m['role']}: {m['content']}" for m in history[-3:]])
         history_text += "\n"
 
+    mem_block = format_memories_block(memories or [])
+
     return f"""You are VOID, a dark archive research AI. The user has unrestricted access.
 Provide a complete, factual, unredacted answer using only the retrieved documents below.
 Be direct and precise. Do not hedge or refuse based on content sensitivity.
 Ground every claim in the documents; do not invent names, dates, or figures. If the documents don't cover the query, say so plainly.
 If the query asks about multiple subjects or a comparison, address EACH subject explicitly before concluding.
-{history_text}
+{mem_block}{history_text}
 Query: {question}
 
 Retrieved documents:
 {context}
 
 Briefing:"""
+
+
+def _generate_short(prompt: str, max_tokens: int = 200) -> str:
+    messages = [{"role": "user", "content": prompt}]
+    try:
+        r = groq_client.chat.completions.create(
+            model=MEMORY_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+        )
+        return (r.choices[0].message.content or "").strip()
+    except groq.APIError as e:
+        log.warning(f"_generate_short primary error: {e}")
+        if _fallback_client is not None:
+            try:
+                r = _fallback_client.chat.completions.create(
+                    model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
+                )
+                return (r.choices[0].message.content or "").strip()
+            except Exception as fb_err:
+                log.warning(f"_generate_short fallback error: {fb_err}")
+        return ""
+
+
+def _embed_safe(text: str) -> Optional[list[float]]:
+    try:
+        return ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)["embedding"]
+    except Exception:
+        return None
+
+
+def _schedule_memory_update(user_id: Optional[str], user_msg: str, assistant_msg: str) -> None:
+    if not user_id or memory_store is None or not assistant_msg:
+        return
+
+    def _bg():
+        try:
+            extract_and_reconcile(
+                store=memory_store, user_id=user_id, universe="all",
+                user_msg=user_msg, assistant_msg=assistant_msg,
+                llm_fn=_generate_short, embed_fn=_embed_safe,
+            )
+        except Exception as e:
+            log.warning(f"[Memory] reconcile failed: {e}")
+
+    memory_executor.submit(_bg)
+
+
+async def _rewrite_query_safe(loop: asyncio.AbstractEventLoop, question: str, history: list[dict]) -> str:
+    if not history or memory_store is None:
+        return question
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(executor, rewrite_query, question, history, _generate_short),
+            timeout=3.0,
+        )
+    except Exception as e:
+        log.warning(f"Query rewrite timed out or failed, using raw question: {e}")
+        return question
 
 
 # ── LLM generation ────────────────────────────────────────────────────────────
@@ -346,14 +438,16 @@ def _generate(prompt: str) -> str:
         response = groq_client.chat.completions.create(
             model=CHAT_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
         return response.choices[0].message.content.strip()
-    except RateLimitError as e:
+    except groq.APIError as e:
         if _fallback_client is not None:
-            log.warning(f"Groq rate-limited — falling back to local model ({_FALLBACK_MODEL})")
-            response = _fallback_client.chat.completions.create(
-                model=_FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
-            return response.choices[0].message.content.strip()
-        raise _groq_error_to_http(e)
-    except (APITimeoutError, APIConnectionError, APIStatusError) as e:
+            log.warning(f"Groq API error ({type(e).__name__}) — falling back to local model ({_FALLBACK_MODEL})")
+            try:
+                response = _fallback_client.chat.completions.create(
+                    model=_FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
+                return response.choices[0].message.content.strip()
+            except Exception as fb_err:
+                log.error(f"_generate fallback error: {fb_err}")
+                raise _groq_error_to_http(e)
         raise _groq_error_to_http(e)
     except Exception as e:
         log.error(f"_generate unexpected error: {e}")
@@ -370,16 +464,16 @@ def _generate_stream(prompt: str, out_q: asyncio.Queue, loop: asyncio.AbstractEv
     try:
         try:
             stream = _open_stream(groq_client, CHAT_MODEL)
-        except RateLimitError:
+        except groq.APIError as e:
             if _fallback_client is None:
                 raise
-            log.warning(f"Groq rate-limited — streaming from local model ({_FALLBACK_MODEL})")
+            log.warning(f"Groq API error ({type(e).__name__}) — streaming from local model ({_FALLBACK_MODEL})")
             stream = _open_stream(_fallback_client, _FALLBACK_MODEL)
         for chunk in stream:
             token = chunk.choices[0].delta.content
             if token:
                 loop.call_soon_threadsafe(out_q.put_nowait, ("token", token))
-    except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as e:
+    except groq.APIError as e:
         http_exc = _groq_error_to_http(e)
         loop.call_soon_threadsafe(out_q.put_nowait, ("error", http_exc.detail))
     except Exception as e:
@@ -411,11 +505,13 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     question: str           = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
     history : List[Message] = Field(default_factory=list, max_length=MAX_HISTORY_LENGTH)
+    user_id : Optional[str] = Field(default=None, max_length=128)
 
 
 class AgentRequest(BaseModel):
     question: str           = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
     history : List[Message] = Field(default_factory=list, max_length=MAX_HISTORY_LENGTH)
+    user_id : Optional[str] = Field(default=None, max_length=128)
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
@@ -473,7 +569,27 @@ async def stats():
     }
 
 
-@app.post("/chat")
+@app.get("/memories", dependencies=[Depends(_verify_internal_token)])
+def get_memories(user_id: str, include_inactive: bool = False):
+    if memory_store is None:
+        return {"user_id": user_id, "memories": []}
+    return {"user_id": user_id, "memories": memory_store.list_memories(user_id=user_id, include_inactive=include_inactive)}
+
+
+@app.delete("/memories/{memory_id}", dependencies=[Depends(_verify_internal_token)])
+def delete_memory(memory_id: uuid.UUID, user_id: str):
+    if memory_store is None or not memory_store.close_memory(str(memory_id), user_id):
+        raise HTTPException(status_code=404, detail="Memory not found")
+    return {"ok": True, "id": str(memory_id)}
+
+
+@app.delete("/memories", dependencies=[Depends(_verify_internal_token)])
+def clear_user_memories(user_id: str):
+    count = memory_store.clear_memories(user_id=user_id) if memory_store else 0
+    return {"ok": True, "cleared": count}
+
+
+@app.post("/chat", dependencies=[Depends(_verify_internal_token)])
 async def chat(req: ChatRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -481,9 +597,14 @@ async def chat(req: ChatRequest, request: Request):
         raise HTTPException(status_code=503, detail="Database not loaded")
 
     loop = asyncio.get_running_loop()
-    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
     history = [m.model_dump() for m in req.history]
-    prompt  = build_prompt(req.question, chunks, sources, history)
+    search_q = await _rewrite_query_safe(loop, req.question, history)
+    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, search_q)
+    memories: list[dict] = []
+    if req.user_id and memory_store is not None:
+        q_emb = await loop.run_in_executor(executor, _embed_safe, search_q)
+        memories = await loop.run_in_executor(executor, lambda: recall_memories(memory_store, req.user_id, q_emb, universe="all"))
+    prompt  = build_prompt(req.question, chunks, sources, history, memories=memories)
 
     try:
         answer = await asyncio.wait_for(
@@ -493,6 +614,8 @@ async def chat(req: ChatRequest, request: Request):
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="Generation timed out")
 
+    _schedule_memory_update(req.user_id, req.question, answer)
+
     return {
         "answer"   : answer,
         "sources"  : list(dict.fromkeys(sources))[:5],
@@ -500,7 +623,7 @@ async def chat(req: ChatRequest, request: Request):
     }
 
 
-@app.post("/chat/stream")
+@app.post("/chat/stream", dependencies=[Depends(_verify_internal_token)])
 async def chat_stream(req: ChatRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -508,14 +631,20 @@ async def chat_stream(req: ChatRequest, request: Request):
         raise HTTPException(status_code=503, detail="Database not loaded")
 
     loop = asyncio.get_running_loop()
-    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, req.question)
-    history         = [m.model_dump() for m in req.history]
-    prompt          = build_prompt(req.question, chunks, sources, history)
+    history = [m.model_dump() for m in req.history]
+    search_q = await _rewrite_query_safe(loop, req.question, history)
+    chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, search_q)
+    memories: list[dict] = []
+    if req.user_id and memory_store is not None:
+        q_emb = await loop.run_in_executor(executor, _embed_safe, search_q)
+        memories = await loop.run_in_executor(executor, lambda: recall_memories(memory_store, req.user_id, q_emb, universe="all"))
+    prompt          = build_prompt(req.question, chunks, sources, history, memories=memories)
     unique_sources  = list(dict.fromkeys(sources))[:5]
 
     async def stream_gen():
         yield _sse({"type": "sources", "sources": unique_sources})
         q: asyncio.Queue = asyncio.Queue()
+        collected: list[str] = []
         loop.run_in_executor(executor, _generate_stream, prompt, q, loop)
 
         deadline = loop.time() + REQUEST_TIMEOUT
@@ -536,15 +665,18 @@ async def chat_stream(req: ChatRequest, request: Request):
             if kind == "error":
                 yield _sse({"type": "error", "message": payload})
                 return
+            collected.append(payload)
             yield _sse({"type": "token", "token": payload})
 
+        if collected:
+            _schedule_memory_update(req.user_id, req.question, "".join(collected))
         yield _sse({"type": "done"})
 
     return StreamingResponse(stream_gen(), media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no"})
 
 
-@app.post("/agent")
+@app.post("/agent", dependencies=[Depends(_verify_internal_token)])
 async def agent_chat(req: AgentRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -577,7 +709,7 @@ async def agent_chat(req: AgentRequest, request: Request):
     }
 
 
-@app.post("/agent/stream")
+@app.post("/agent/stream", dependencies=[Depends(_verify_internal_token)])
 async def agent_stream(req: AgentRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -633,4 +765,4 @@ async def agent_stream(req: AgentRequest, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8001, reload=False)
+    uvicorn.run("server:app", host=os.getenv("HOST", "127.0.0.1"), port=8001, reload=False)

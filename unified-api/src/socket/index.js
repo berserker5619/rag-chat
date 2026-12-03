@@ -50,7 +50,7 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
       try {
         const sess    = userId ? await ChatSession.findSession(userId, universe) : null;
         const history = (sess?.messages || []).slice(-10).map(m => ({ role: m.role, content: m.content }));
-        const stream  = await streamFn(trimmed, history, universe);
+        const stream  = await streamFn(trimmed, history, universe, userId);
 
         // Emit 'done' + persist exactly once. The /chat/stream endpoint sends an
         // explicit {type:'done'} event; the /agent/stream endpoint does NOT — it
@@ -95,8 +95,8 @@ function createPersonaSocket(server, appId, cfg, authSession, corsOptions) {
       }
     }
 
-    socket.on('chat',  data => handleStream(data, (q, h, u) => rag.chatStream(cfg.ragUrl, q, h, u),  'Chat'));
-    socket.on('agent', data => handleStream(data, (q, h, u) => rag.agentStream(cfg.ragUrl, q, h, u), 'DeepScan'));
+    socket.on('chat',  data => handleStream(data, (q, h, u, uid) => rag.chatStream(cfg.ragUrl, q, h, u, uid),  'Chat'));
+    socket.on('agent', data => handleStream(data, (q, h, u, uid) => rag.agentStream(cfg.ragUrl, q, h, u, uid), 'DeepScan'));
     socket.on('disconnect', reason => console.log(`[Socket][${appId}] Disconnected: ${socket.id} | ${reason}`));
   });
 

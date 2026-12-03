@@ -22,6 +22,15 @@ const configs = {
     hasUniverses: true,
     universes   : ['all', 'onepiece', 'naruto', 'bleach', 'aot', 'tokyoghoul', 'deathnote'],
   },
+  omniverse: {
+    ...shared,
+    dbName      : process.env.OMNIVERSE_MONGO_DB || 'omniverse',
+    ragUrl      : process.env.OMNIVERSE_RAG_URL  || 'http://localhost:8002',
+    hasUniverses: true,
+    universes   : ['all', 'starwars', 'marvel', 'dc'],
+  },
 };
 
-module.exports = { configs };
+const internalApiToken = process.env.INTERNAL_API_TOKEN || '';
+
+module.exports = { configs, internalApiToken };

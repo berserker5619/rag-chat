@@ -95,12 +95,16 @@ jobs:
           # strings.xml: app name + package/scheme IDs
           sed -i "s/${OLD_APP_ID//./\\.}/$NEW_APP_ID/g" src/main/res/values/strings.xml
           sed -i "s/>$OLD_NAME</>$NEW_NAME</g" src/main/res/values/strings.xml
-          # icons: copy committed persona variants over the active files
+          # icons: copy committed persona variants over the active files (if present)
           for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            cp src/main/res/mipmap-${density}/ic_launcher_foreground_${SUFFIX}.png \
-               src/main/res/mipmap-${density}/ic_launcher_foreground.png
-            cp src/main/res/mipmap-${density}/ic_launcher_${SUFFIX}.png \
-               src/main/res/mipmap-${density}/ic_launcher.png
+            if [ -f "src/main/res/mipmap-${density}/ic_launcher_foreground_${SUFFIX}.png" ]; then
+              cp src/main/res/mipmap-${density}/ic_launcher_foreground_${SUFFIX}.png \
+                 src/main/res/mipmap-${density}/ic_launcher_foreground.png
+            fi
+            if [ -f "src/main/res/mipmap-${density}/ic_launcher_${SUFFIX}.png" ]; then
+              cp src/main/res/mipmap-${density}/ic_launcher_${SUFFIX}.png \
+                 src/main/res/mipmap-${density}/ic_launcher.png
+            fi
           done
           # launcher background color
           sed -i "s/$OLD_BG/$NEW_BG/g" src/main/res/values/ic_launcher_background.xml

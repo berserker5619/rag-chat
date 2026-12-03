@@ -108,6 +108,45 @@
               ],
               "outputHashing": "all"
             },
+            "omniverse": {
+              "index": { "input": "src/index.omniverse.html", "output": "index.html" },
+              "styles": [
+                "src/global.otakuai.scss",
+                "src/theme/variables.omniverse.scss"
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.omniverse.ts"
+                },
+                {
+                  "replace": "src/app/home/home.page.ts",
+                  "with": "src/app/home/home.page.otakuai.ts"
+                }
+              ]
+            },
+            "production-omniverse": {
+              "index": { "input": "src/index.omniverse.html", "output": "index.html" },
+              "styles": [
+                "src/global.otakuai.scss",
+                "src/theme/variables.omniverse.scss"
+              ],
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.omniverse.prod.ts"
+                },
+                {
+                  "replace": "src/app/home/home.page.ts",
+                  "with": "src/app/home/home.page.otakuai.ts"
+                }
+              ],
+              "budgets": [
+                { "type": "initial", "maximumWarning": "2mb", "maximumError": "5mb" },
+                { "type": "anyComponentStyle", "maximumWarning": "8kb", "maximumError": "16kb" }
+              ],
+              "outputHashing": "all"
+            },
             "ci": {
               "progress": false
             }
@@ -125,6 +164,9 @@
             },
             "otakuai": {
               "buildTarget": "app:build:development,otakuai"
+            },
+            "omniverse": {
+              "buildTarget": "app:build:development,omniverse"
             },
             "ci": {
               "progress": false

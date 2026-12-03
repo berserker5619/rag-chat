@@ -1,4 +1,4 @@
-export type AppId = 'darkarchive' | 'otakuai';
+export type AppId = 'darkarchive' | 'otakuai' | 'omniverse';
 
 export interface Universe {
   key       : string;
