@@ -69,16 +69,29 @@ def test_chat_filters_single_continuity_when_specified(monkeypatch, fake_pg_stor
 
 def test_health_ok_and_stats_when_store_connected(monkeypatch, fake_pg_store):
     monkeypatch.setattr(server, "store", fake_pg_store)
+    ping_calls = []
+    stats_calls = []
+    orig_stats = fake_pg_store.stats
+    monkeypatch.setattr(fake_pg_store, "ping", lambda: (ping_calls.append(1) or True))
+    monkeypatch.setattr(fake_pg_store, "stats", lambda: (stats_calls.append(1) or orig_stats()))
+
     r = client.get("/health")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["chunks"] == 2
-    assert body["universes"] == ["starwars"]
+    assert len(ping_calls) == 1
+    assert len(stats_calls) == 0
+
+    # If ping() returns False -> degraded
+    monkeypatch.setattr(fake_pg_store, "ping", lambda: False)
+    r_bad = client.get("/health")
+    assert r_bad.status_code == 200
+    assert r_bad.json()["status"] == "degraded"
 
     rs = client.get("/stats")
     assert rs.status_code == 200
     assert rs.json()["total_chunks"] == 2
+    assert len(stats_calls) == 1
 
 
 def test_health_deep_checks_llm(monkeypatch, fake_pg_store):
@@ -181,3 +194,58 @@ def test_server_with_fallback_on_api_error():
     err = groq.NotFoundError("gone", response=MagicMock(status_code=404), body=None)
     res = server._with_fallback(lambda: (_ for _ in ()).throw(err), lambda: "ollama-fallback")
     assert res == "ollama-fallback"
+
+
+def test_input_validation_uuid_continuities_limit_and_max_lengths(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
+    # Invalid UUID on DELETE /memories/{memory_id} -> 422
+    assert client.delete("/memories/not-a-uuid?user_id=user-1").status_code == 422
+
+    # /continuities limit bounds -> 422
+    assert client.get("/continuities?limit=-1").status_code == 422
+    assert client.get("/continuities?limit=0").status_code == 422
+    assert client.get("/continuities?limit=501").status_code == 422
+    assert client.get("/continuities?limit=10").status_code == 200
+
+    # max_length=64 on ChatRequest.continuity and /memories user_id
+    assert client.post("/chat", json={"question": "Who is Luke?", "continuity": "x" * 65}).status_code == 422
+    assert client.get(f"/memories?user_id={'u' * 65}").status_code == 422
+
+
+def test_internal_api_token_auth(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
+    monkeypatch.setattr(server, "INTERNAL_API_TOKEN", "super-secret-token")
+
+    # Missing or wrong token -> 401 on protected routes
+    assert client.get("/memories?user_id=u1").status_code == 401
+    assert client.get("/memories?user_id=u1", headers={"X-Internal-Token": "wrong"}).status_code == 401
+    assert client.post("/chat", json={"question": "Who is Luke?"}).status_code == 401
+    assert client.post("/agent", json={"question": "Who is Luke?"}).status_code == 401
+
+    # Valid token -> 200
+    r = client.get("/memories?user_id=u1", headers={"X-Internal-Token": "super-secret-token"})
+    assert r.status_code == 200
+
+    # /health remains accessible without token
+    assert client.get("/health").status_code == 200
+
+
+def test_rate_limit_applies_to_health_deep_and_memories_and_keys_by_user_or_xff(monkeypatch, fake_pg_store):
+    monkeypatch.setattr(server, "store", fake_pg_store)
+    seen_keys = []
+
+    def _capture(key: str) -> bool:
+        seen_keys.append(key)
+        return True
+
+    monkeypatch.setattr(server, "check_rate_limit", _capture)
+    client.get("/memories?user_id=alice", headers={"X-Forwarded-For": "1.2.3.4"})
+    with patch.object(server.groq_client.chat.completions, "create", return_value=make_completion("pong")):
+        client.get("/health/deep", headers={"X-Forwarded-For": "5.6.7.8, 9.9.9.9"})
+
+    assert seen_keys == ["user:alice", "5.6.7.8"]
+
+    # Enforced 429 on /health/deep and /memories
+    monkeypatch.setattr(server, "check_rate_limit", lambda _k: False)
+    assert client.get("/health/deep").status_code == 429
+    assert client.get("/memories?user_id=alice").status_code == 429

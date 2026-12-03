@@ -31,4 +31,6 @@ const configs = {
   },
 };
 
-module.exports = { configs };
+const internalApiToken = process.env.INTERNAL_API_TOKEN || '';
+
+module.exports = { configs, internalApiToken };

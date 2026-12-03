@@ -1,6 +1,7 @@
 """Shared fixtures for omniverse-rag tests (PGStore-backed)."""
 
 import os
+import uuid
 os.environ.setdefault("GROQ_API_KEY", "gsk_test_placeholder_not_real")
 
 from unittest.mock import MagicMock
@@ -29,6 +30,9 @@ class FakePGStore:
         self.graph = ContinuityGraph()
         for r in self.rows:
             self.graph.add(r["source"], r["universe"], r["continuity"])
+
+    def ping(self) -> bool:
+        return True
 
     def stats(self):
         return {
@@ -82,7 +86,7 @@ class FakePGStore:
     def add_memory(self, user_id, universe, memory_type, content, importance, embedding):
         self._init_mem()
         self._mem_seq += 1
-        mid = f"mem-{self._mem_seq}"
+        mid = str(uuid.uuid4())
         self._memories.append({
             "id": mid, "user_id": user_id, "universe": universe,
             "memory_type": memory_type, "content": content,

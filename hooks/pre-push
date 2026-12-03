@@ -42,6 +42,12 @@ run_suite "Python   (foundation-rag)" \
 run_suite "Python   (onepiece-rag)" \
     bash -c "cd '${ROOT}/onepiece-rag'   && python -m pytest -q"
 
+run_suite "Python   (rag-core)" \
+    bash -c "cd '${ROOT}/rag-core'       && python -m pytest -q"
+
+run_suite "Python   (omniverse-rag)" \
+    bash -c "cd '${ROOT}/omniverse-rag'  && python -m pytest -q"
+
 echo ""
 divider
 if [ "$FAIL" -ne 0 ]; then

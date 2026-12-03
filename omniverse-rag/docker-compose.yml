@@ -5,10 +5,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-omniverse}
+      # Set POSTGRES_PASSWORD in .env to override the local development default
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-omniverse}
       POSTGRES_DB: ${POSTGRES_DB:-omniverse}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     command:
       - "postgres"
       - "-c"

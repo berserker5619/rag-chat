@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -28,10 +29,11 @@ from typing import List, Optional
 
 import ollama
 import chromadb
+import groq
 from groq import RateLimitError, APITimeoutError, APIConnectionError, APIStatusError
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -47,6 +49,7 @@ _llm = build_llm_clients(
 )
 groq_client      = _llm.client
 CHAT_MODEL       = _llm.chat_model
+MEMORY_MODEL     = os.getenv("MEMORY_MODEL", CHAT_MODEL)
 _fallback_client = _llm.fallback_client
 _FALLBACK_MODEL  = _llm.fallback_model
 from tools import init_tools
@@ -76,7 +79,22 @@ bm25_sources  = []
 reranker      = None
 memory_store: Optional[PGMemoryStore] = None
 executor      = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+memory_executor = ThreadPoolExecutor(max_workers=1)
 rate_limiter  = defaultdict(list)
+
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "").strip()
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:3001,http://localhost:8100,http://localhost:8101").split(",")
+    if o.strip()
+]
+
+
+def _verify_internal_token(x_internal_token: str | None = Header(default=None, alias="X-Internal-Token")) -> None:
+    if not INTERNAL_API_TOKEN:
+        return
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, INTERNAL_API_TOKEN):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def _safe_ip(request: Request) -> str:
@@ -147,6 +165,7 @@ async def lifespan(app: FastAPI):
     if memory_store is not None:
         memory_store.close()
     executor.shutdown(wait=False)
+    memory_executor.shutdown(wait=False)
     log.info("Foundation server shutting down")
 
 
@@ -154,7 +173,7 @@ app = FastAPI(title="Foundation RAG API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins     = ["*"],
+    allow_origins     = CORS_ORIGINS,
     allow_credentials = True,
     allow_methods     = ["*"],
     allow_headers     = ["*"],
@@ -346,15 +365,19 @@ def _generate_short(prompt: str, max_tokens: int = 200) -> str:
     messages = [{"role": "user", "content": prompt}]
     try:
         r = groq_client.chat.completions.create(
-            model=CHAT_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+            model=MEMORY_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
         )
         return (r.choices[0].message.content or "").strip()
-    except Exception:
+    except groq.APIError as e:
+        log.warning(f"_generate_short primary error: {e}")
         if _fallback_client is not None:
-            r = _fallback_client.chat.completions.create(
-                model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
-            )
-            return (r.choices[0].message.content or "").strip()
+            try:
+                r = _fallback_client.chat.completions.create(
+                    model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
+                )
+                return (r.choices[0].message.content or "").strip()
+            except Exception as fb_err:
+                log.warning(f"_generate_short fallback error: {fb_err}")
         return ""
 
 
@@ -379,7 +402,20 @@ def _schedule_memory_update(user_id: Optional[str], user_msg: str, assistant_msg
         except Exception as e:
             log.warning(f"[Memory] reconcile failed: {e}")
 
-    executor.submit(_bg)
+    memory_executor.submit(_bg)
+
+
+async def _rewrite_query_safe(loop: asyncio.AbstractEventLoop, question: str, history: list[dict]) -> str:
+    if not history or memory_store is None:
+        return question
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(executor, rewrite_query, question, history, _generate_short),
+            timeout=3.0,
+        )
+    except Exception as e:
+        log.warning(f"Query rewrite timed out or failed, using raw question: {e}")
+        return question
 
 
 # ── LLM generation ────────────────────────────────────────────────────────────
@@ -402,14 +438,16 @@ def _generate(prompt: str) -> str:
         response = groq_client.chat.completions.create(
             model=CHAT_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
         return response.choices[0].message.content.strip()
-    except RateLimitError as e:
+    except groq.APIError as e:
         if _fallback_client is not None:
-            log.warning(f"Groq rate-limited — falling back to local model ({_FALLBACK_MODEL})")
-            response = _fallback_client.chat.completions.create(
-                model=_FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
-            return response.choices[0].message.content.strip()
-        raise _groq_error_to_http(e)
-    except (APITimeoutError, APIConnectionError, APIStatusError) as e:
+            log.warning(f"Groq API error ({type(e).__name__}) — falling back to local model ({_FALLBACK_MODEL})")
+            try:
+                response = _fallback_client.chat.completions.create(
+                    model=_FALLBACK_MODEL, messages=messages, temperature=0.3, max_tokens=1024)
+                return response.choices[0].message.content.strip()
+            except Exception as fb_err:
+                log.error(f"_generate fallback error: {fb_err}")
+                raise _groq_error_to_http(e)
         raise _groq_error_to_http(e)
     except Exception as e:
         log.error(f"_generate unexpected error: {e}")
@@ -426,16 +464,16 @@ def _generate_stream(prompt: str, out_q: asyncio.Queue, loop: asyncio.AbstractEv
     try:
         try:
             stream = _open_stream(groq_client, CHAT_MODEL)
-        except RateLimitError:
+        except groq.APIError as e:
             if _fallback_client is None:
                 raise
-            log.warning(f"Groq rate-limited — streaming from local model ({_FALLBACK_MODEL})")
+            log.warning(f"Groq API error ({type(e).__name__}) — streaming from local model ({_FALLBACK_MODEL})")
             stream = _open_stream(_fallback_client, _FALLBACK_MODEL)
         for chunk in stream:
             token = chunk.choices[0].delta.content
             if token:
                 loop.call_soon_threadsafe(out_q.put_nowait, ("token", token))
-    except (RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as e:
+    except groq.APIError as e:
         http_exc = _groq_error_to_http(e)
         loop.call_soon_threadsafe(out_q.put_nowait, ("error", http_exc.detail))
     except Exception as e:
@@ -531,27 +569,27 @@ async def stats():
     }
 
 
-@app.get("/memories")
-async def get_memories(user_id: str, include_inactive: bool = False):
+@app.get("/memories", dependencies=[Depends(_verify_internal_token)])
+def get_memories(user_id: str, include_inactive: bool = False):
     if memory_store is None:
         return {"user_id": user_id, "memories": []}
     return {"user_id": user_id, "memories": memory_store.list_memories(user_id=user_id, include_inactive=include_inactive)}
 
 
-@app.delete("/memories/{memory_id}")
-async def delete_memory(memory_id: str, user_id: str):
-    if memory_store is None or not memory_store.close_memory(memory_id, user_id):
+@app.delete("/memories/{memory_id}", dependencies=[Depends(_verify_internal_token)])
+def delete_memory(memory_id: uuid.UUID, user_id: str):
+    if memory_store is None or not memory_store.close_memory(str(memory_id), user_id):
         raise HTTPException(status_code=404, detail="Memory not found")
-    return {"ok": True, "id": memory_id}
+    return {"ok": True, "id": str(memory_id)}
 
 
-@app.delete("/memories")
-async def clear_user_memories(user_id: str):
+@app.delete("/memories", dependencies=[Depends(_verify_internal_token)])
+def clear_user_memories(user_id: str):
     count = memory_store.clear_memories(user_id=user_id) if memory_store else 0
     return {"ok": True, "cleared": count}
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(_verify_internal_token)])
 async def chat(req: ChatRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -560,10 +598,7 @@ async def chat(req: ChatRequest, request: Request):
 
     loop = asyncio.get_running_loop()
     history = [m.model_dump() for m in req.history]
-    search_q = (
-        await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
-        if (history and memory_store is not None) else req.question
-    )
+    search_q = await _rewrite_query_safe(loop, req.question, history)
     chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, search_q)
     memories: list[dict] = []
     if req.user_id and memory_store is not None:
@@ -588,7 +623,7 @@ async def chat(req: ChatRequest, request: Request):
     }
 
 
-@app.post("/chat/stream")
+@app.post("/chat/stream", dependencies=[Depends(_verify_internal_token)])
 async def chat_stream(req: ChatRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -597,10 +632,7 @@ async def chat_stream(req: ChatRequest, request: Request):
 
     loop = asyncio.get_running_loop()
     history = [m.model_dump() for m in req.history]
-    search_q = (
-        await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
-        if (history and memory_store is not None) else req.question
-    )
+    search_q = await _rewrite_query_safe(loop, req.question, history)
     chunks, sources = await loop.run_in_executor(executor, _retrieve_decomposed, search_q)
     memories: list[dict] = []
     if req.user_id and memory_store is not None:
@@ -644,7 +676,7 @@ async def chat_stream(req: ChatRequest, request: Request):
                              headers={"X-Accel-Buffering": "no"})
 
 
-@app.post("/agent")
+@app.post("/agent", dependencies=[Depends(_verify_internal_token)])
 async def agent_chat(req: AgentRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -677,7 +709,7 @@ async def agent_chat(req: AgentRequest, request: Request):
     }
 
 
-@app.post("/agent/stream")
+@app.post("/agent/stream", dependencies=[Depends(_verify_internal_token)])
 async def agent_stream(req: AgentRequest, request: Request):
     if not _check_rate(_safe_ip(request)):
         raise HTTPException(status_code=429, detail="Rate limit exceeded")
@@ -733,4 +765,4 @@ async def agent_stream(req: AgentRequest, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8001, reload=False)
+    uvicorn.run("server:app", host=os.getenv("HOST", "127.0.0.1"), port=8001, reload=False)

@@ -12,6 +12,8 @@ Usage:
 """
 
 import argparse
+from typing import Optional
+
 import ollama
 import psycopg
 from pgvector.psycopg import register_vector
@@ -28,9 +30,33 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     return [ollama.embeddings(model=EMBEDDING_MODEL, prompt=t)["embedding"] for t in texts]
 
 
+def fetch_unembedded(
+    cur,
+    uni_filter: Optional[str],
+    batch_size: int,
+    failed_ids: set[str],
+) -> list[tuple]:
+    """Fetch next batch of unembedded chunks, excluding permanently failing IDs."""
+    where_parts = ["embedding IS NULL"]
+    params: list = []
+    if uni_filter:
+        where_parts.append("universe = %s")
+        params.append(uni_filter)
+    if failed_ids:
+        where_parts.append("id != ALL(%s)")
+        params.append(list(failed_ids))
+    params.append(batch_size)
+    cur.execute(
+        f"SELECT id, source, continuity, text FROM chunks WHERE {' AND '.join(where_parts)} LIMIT %s",
+        params,
+    )
+    return cur.fetchall()
+
+
 def run_embed(universe: str = "all", batch_size: int = 64, web: bool = True, port: int = 8094) -> int:
     uni_filter = None if universe == "all" else universe
     done_total = 0
+    failed_ids: set[str] = set()
 
     with psycopg.connect(DATABASE_URL) as conn:
         register_vector(conn)
@@ -45,17 +71,7 @@ def run_embed(universe: str = "all", batch_size: int = 64, web: bool = True, por
         try:
             while True:
                 with conn.cursor() as cur:
-                    if uni_filter:
-                        cur.execute(
-                            "SELECT id, source, continuity, text FROM chunks WHERE universe = %s AND embedding IS NULL LIMIT %s",
-                            (uni_filter, batch_size),
-                        )
-                    else:
-                        cur.execute(
-                            "SELECT id, source, continuity, text FROM chunks WHERE embedding IS NULL LIMIT %s",
-                            (batch_size,),
-                        )
-                    rows = cur.fetchall()
+                    rows = fetch_unembedded(cur, uni_filter, batch_size, failed_ids)
 
                 if not rows:
                     break
@@ -75,14 +91,18 @@ def run_embed(universe: str = "all", batch_size: int = 64, web: bool = True, por
                         error=True,
                     )
                     # Fallback 1-by-1 so one bad chunk doesn't block the batch
-                    vectors = []
                     good_pairs = []
                     for cid, txt in zip(ids, texts):
                         try:
                             v = ollama.embeddings(model=EMBEDDING_MODEL, prompt=txt)["embedding"]
                             good_pairs.append((v, cid))
-                        except Exception:
-                            pass
+                        except Exception as item_err:
+                            failed_ids.add(cid)
+                            tracker.update(
+                                log_tag="error",
+                                log_msg=f"Skipping permanently failing chunk {cid}: {item_err}",
+                                error=True,
+                            )
                     if good_pairs:
                         with conn.cursor() as cur:
                             cur.executemany("UPDATE chunks SET embedding = %s WHERE id = %s", good_pairs)
@@ -106,7 +126,12 @@ def run_embed(universe: str = "all", batch_size: int = 64, web: bool = True, por
                     current=srcs[-1],
                 )
 
-            tracker.finish(f"Embedded {done_total} chunks ({universe})")
+            if failed_ids:
+                summary = f"Embedded {done_total} chunks ({universe}); skipped {len(failed_ids)} permanently failing chunks"
+                print(summary)
+                tracker.finish(summary)
+            else:
+                tracker.finish(f"Embedded {done_total} chunks ({universe})")
             return done_total
         finally:
             tracker.close()

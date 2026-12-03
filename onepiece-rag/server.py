@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import re
@@ -28,9 +29,10 @@ from typing import List, Optional, Literal
 
 import ollama
 import chromadb
+import groq
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -47,6 +49,7 @@ _llm = build_llm_clients(
 )
 groq_client      = _llm.client
 CHAT_MODEL       = _llm.chat_model
+MEMORY_MODEL     = os.getenv("MEMORY_MODEL", CHAT_MODEL)
 _fallback_client = _llm.fallback_client
 _FALLBACK_MODEL  = _llm.fallback_model
 from tools import init_tools
@@ -80,7 +83,22 @@ universes: dict[str, dict] = {}   # key → {collection, bm25_index, bm25_docs, 
 reranker     = None
 memory_store: Optional[PGMemoryStore] = None
 executor     = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+memory_executor = ThreadPoolExecutor(max_workers=1)
 rate_limiter: dict[str, list] = {}
+
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "").strip()
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:3001,http://localhost:8100,http://localhost:8101").split(",")
+    if o.strip()
+]
+
+
+def _verify_internal_token(x_internal_token: str | None = Header(default=None, alias="X-Internal-Token")) -> None:
+    if not INTERNAL_API_TOKEN:
+        return
+    if not x_internal_token or not hmac.compare_digest(x_internal_token, INTERNAL_API_TOKEN):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 async def _cleanup_rate_limiter():
     while True:
@@ -179,6 +197,7 @@ async def lifespan(app: FastAPI):
     if memory_store is not None:
         memory_store.close()
     executor.shutdown(wait=False)
+    memory_executor.shutdown(wait=False)
     log.info("Shutdown complete")
 
 # ── App ───────────────────────────────────────────────────────────────────────
@@ -189,18 +208,9 @@ app = FastAPI(
     lifespan = lifespan
 )
 
-_cors_origins = (
-    [o.strip() for o in (os.getenv("ALLOWED_ORIGINS", "")).split(",") if o.strip()]
-    or [
-        "http://localhost:8100",
-        "https://localhost:8100",
-        "capacitor://localhost",
-        "ionic://localhost",
-    ]
-)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins     = _cors_origins,
+    allow_origins     = CORS_ORIGINS,
     allow_credentials = True,
     allow_methods     = ["*"],
     allow_headers     = ["*"],
@@ -621,15 +631,19 @@ def _generate_short(prompt: str, max_tokens: int = 200) -> str:
     messages = [{"role": "user", "content": prompt}]
     try:
         r = groq_client.chat.completions.create(
-            model=CHAT_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+            model=MEMORY_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
         )
         return (r.choices[0].message.content or "").strip()
-    except Exception:
+    except groq.APIError as e:
+        log.warning(f"_generate_short primary error: {e}")
         if _fallback_client is not None:
-            r = _fallback_client.chat.completions.create(
-                model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
-            )
-            return (r.choices[0].message.content or "").strip()
+            try:
+                r = _fallback_client.chat.completions.create(
+                    model=str(_FALLBACK_MODEL), messages=messages, temperature=0.0, max_tokens=max_tokens,
+                )
+                return (r.choices[0].message.content or "").strip()
+            except Exception as fb_err:
+                log.warning(f"_generate_short fallback error: {fb_err}")
         return ""
 
 
@@ -655,7 +669,20 @@ def _schedule_memory_update(user_id: Optional[str], universe: str,
         except Exception as e:
             log.warning(f"[Memory] reconcile failed: {e}")
 
-    executor.submit(_bg)
+    memory_executor.submit(_bg)
+
+
+async def _rewrite_query_safe(loop: asyncio.AbstractEventLoop, question: str, history: list[dict]) -> str:
+    if not history or memory_store is None:
+        return question
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(executor, rewrite_query, question, history, _generate_short),
+            timeout=3.0,
+        )
+    except Exception as e:
+        log.warning(f"Query rewrite timed out or failed, using raw question: {e}")
+        return question
 
 # ── Generation with Groq → local fallback ─────────────────────────────────────
 # Primary is Groq (fast, high quality). On a 429 rate limit we retry once
@@ -674,6 +701,11 @@ def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
                 continue
             if fallback is not None:
                 log.warning(f"Groq rate limit persisted — falling back to local model ({_FALLBACK_MODEL})")
+                return fallback()
+            raise
+        except _groq.APIError as e:
+            if fallback is not None:
+                log.warning(f"Groq API error ({type(e).__name__}) — falling back to local model ({_FALLBACK_MODEL})")
                 return fallback()
             raise
 
@@ -798,28 +830,28 @@ def stats():
 
 # ── Long-term memory CRUD ─────────────────────────────────────────────────────
 
-@app.get("/memories")
-async def get_memories(user_id: str, universe: Optional[str] = None, include_inactive: bool = False):
+@app.get("/memories", dependencies=[Depends(_verify_internal_token)])
+def get_memories(user_id: str, universe: Optional[str] = None, include_inactive: bool = False):
     if memory_store is None:
         return {"user_id": user_id, "memories": []}
     return {"user_id": user_id, "memories": memory_store.list_memories(user_id=user_id, universe=universe, include_inactive=include_inactive)}
 
 
-@app.delete("/memories/{memory_id}")
-async def delete_memory(memory_id: str, user_id: str):
-    if memory_store is None or not memory_store.close_memory(memory_id, user_id):
+@app.delete("/memories/{memory_id}", dependencies=[Depends(_verify_internal_token)])
+def delete_memory(memory_id: uuid.UUID, user_id: str):
+    if memory_store is None or not memory_store.close_memory(str(memory_id), user_id):
         raise HTTPException(status_code=404, detail="Memory not found")
-    return {"ok": True, "id": memory_id}
+    return {"ok": True, "id": str(memory_id)}
 
 
-@app.delete("/memories")
-async def clear_user_memories(user_id: str, universe: Optional[str] = None):
+@app.delete("/memories", dependencies=[Depends(_verify_internal_token)])
+def clear_user_memories(user_id: str, universe: Optional[str] = None):
     count = memory_store.clear_memories(user_id=user_id, universe=universe) if memory_store else 0
     return {"ok": True, "cleared": count}
 
 # ── Simple chat ───────────────────────────────────────────────────────────────
 
-@app.post("/chat", response_model=ChatResponse)
+@app.post("/chat", response_model=ChatResponse, dependencies=[Depends(_verify_internal_token)])
 async def chat(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
@@ -834,10 +866,7 @@ async def chat(request: ChatRequest, req: Request):
     loop = asyncio.get_running_loop()
     try:
         hist_dicts = [{"role": m.role, "content": m.content} for m in request.history]
-        search_q = (
-            await loop.run_in_executor(executor, rewrite_query, question, hist_dicts, _generate_short)
-            if (hist_dicts and memory_store is not None) else question
-        )
+        search_q = await _rewrite_query_safe(loop, question, hist_dicts)
         chunks, sources = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _retrieve_decomposed(search_q, universe)),
             timeout=REQUEST_TIMEOUT
@@ -875,7 +904,7 @@ async def chat(request: ChatRequest, req: Request):
 
 # ── Streaming chat ────────────────────────────────────────────────────────────
 
-@app.post("/chat/stream")
+@app.post("/chat/stream", dependencies=[Depends(_verify_internal_token)])
 async def chat_stream(request: ChatRequest, req: Request):
     request_id = str(uuid.uuid4())[:8]
 
@@ -890,10 +919,7 @@ async def chat_stream(request: ChatRequest, req: Request):
     loop = asyncio.get_running_loop()
     try:
         hist_dicts = [{"role": m.role, "content": m.content} for m in request.history]
-        search_q = (
-            await loop.run_in_executor(executor, rewrite_query, question, hist_dicts, _generate_short)
-            if (hist_dicts and memory_store is not None) else question
-        )
+        search_q = await _rewrite_query_safe(loop, question, hist_dicts)
         chunks, sources = await asyncio.wait_for(
             loop.run_in_executor(executor, lambda: _retrieve_decomposed(search_q, universe)),
             timeout=45
@@ -968,7 +994,7 @@ async def chat_stream(request: ChatRequest, req: Request):
 
 # ── Agent ─────────────────────────────────────────────────────────────────────
 
-@app.post("/agent")
+@app.post("/agent", dependencies=[Depends(_verify_internal_token)])
 async def agent_chat(request: AgentRequest, req: Request):
     if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -1021,7 +1047,7 @@ async def agent_chat(request: AgentRequest, req: Request):
                             detail="Agent error")
 
 
-@app.post("/agent/stream")
+@app.post("/agent/stream", dependencies=[Depends(_verify_internal_token)])
 async def agent_stream(request: AgentRequest, req: Request):
     if not check_rate_limit(_safe_ip(req)):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,

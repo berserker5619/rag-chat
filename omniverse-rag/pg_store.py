@@ -7,6 +7,7 @@ SQL database storing chunks, 768-dim embeddings (HNSW), full-text tsvector
 """
 
 import os
+import time
 from typing import Iterable, Optional
 
 from psycopg_pool import ConnectionPool
@@ -23,6 +24,9 @@ class PGStore:
         self._pool: Optional[ConnectionPool] = None
         self._min_size = min_size
         self._max_size = max_size
+        self._stats_cache: Optional[dict] = None
+        self._stats_cache_ts: float = 0.0
+        self._stats_cache_ttl: float = 60.0
 
     def open(self) -> None:
         if self._pool is not None:
@@ -31,18 +35,26 @@ class PGStore:
         def _configure(conn) -> None:
             register_vector(conn)
 
-        self._pool = ConnectionPool(
+        pool = ConnectionPool(
             conninfo=self.database_url,
             min_size=self._min_size,
             max_size=self._max_size,
             configure=_configure,
             open=True,
         )
+        try:
+            pool.wait(timeout=5.0)
+        except Exception:
+            pool.close()
+            raise
+        self._pool = pool
 
     def close(self) -> None:
         if self._pool is not None:
             self._pool.close()
             self._pool = None
+        self._stats_cache = None
+        self._stats_cache_ts = 0.0
 
     @property
     def is_open(self) -> bool:
@@ -60,9 +72,29 @@ class PGStore:
 
     # ── Stats & Health ────────────────────────────────────────────────────────
 
-    def stats(self) -> dict:
+    def ping(self) -> bool:
+        """Lightweight DB liveness check."""
+        if self._pool is None:
+            return False
+        try:
+            with self._pool.connection(timeout=2.0) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                    cur.fetchone()
+            return True
+        except Exception:
+            return False
+
+    def stats(self, force_refresh: bool = False) -> dict:
         if self._pool is None:
             return {"universes": {}, "total_chunks": 0, "embedded_chunks": 0, "continuity_graph": {"total_entities": 0, "colliding_entities": 0}}
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and self._stats_cache is not None
+            and (now - self._stats_cache_ts) < self._stats_cache_ttl
+        ):
+            return self._stats_cache
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -104,7 +136,7 @@ class PGStore:
             total_chunks += total
             embedded_chunks += embedded
 
-        return {
+        result = {
             "universes"       : universes,
             "total_chunks"    : total_chunks,
             "embedded_chunks" : embedded_chunks,
@@ -113,6 +145,9 @@ class PGStore:
                 "colliding_entities": colliding_ents,
             },
         }
+        self._stats_cache = result
+        self._stats_cache_ts = time.monotonic()
+        return result
 
     # ── SQL ContinuityGraph ───────────────────────────────────────────────────
 
@@ -266,6 +301,10 @@ class PGStore:
                         cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
                     except Exception:
                         conn.rollback()
+                    try:
+                        cur.execute("SET LOCAL hnsw.ef_search = 100")
+                    except Exception:
+                        conn.rollback()
                     cur.execute(
                         f"""
                         SELECT id, source, continuity, text
@@ -316,7 +355,7 @@ class PGStore:
         """Return active memories for `user_id` ordered by vector similarity (or recency fallback)."""
         if self._pool is None or not user_id:
             return []
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 if query_embedding is not None:
                     cur.execute(
@@ -342,7 +381,8 @@ class PGStore:
                                access_count, last_accessed, valid_from,
                                0.5::float8 AS similarity
                         FROM user_memories
-                        WHERE user_id = %s
+                        WHERE persona = 'omniverse'
+                          AND user_id = %s
                           AND valid_until IS NULL
                           AND (%s = 'all' OR universe = 'all' OR universe = %s)
                         ORDER BY last_accessed DESC
@@ -369,13 +409,13 @@ class PGStore:
     def touch_memories(self, memory_ids: list[str]) -> None:
         if self._pool is None or not memory_ids:
             return
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE user_memories
                     SET access_count = access_count + 1, last_accessed = now()
-                    WHERE id = ANY(%s::uuid[])
+                    WHERE persona = 'omniverse' AND id = ANY(%s::uuid[])
                     """,
                     (memory_ids,),
                 )
@@ -392,8 +432,45 @@ class PGStore:
     ) -> Optional[str]:
         if self._pool is None or not user_id or not content.strip():
             return None
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO user_memories (persona, user_id, universe, memory_type, content, importance, embedding)
+                    VALUES ('omniverse', %s, %s, %s, %s, %s, %s)
+                    RETURNING id::text
+                    """,
+                    (user_id, universe or "all", memory_type or "fact",
+                     content.strip(), float(importance), embedding),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return row[0] if row else None
+
+    def supersede_memory(
+        self,
+        old_memory_id: str,
+        user_id: str,
+        universe: str,
+        memory_type: str,
+        content: str,
+        importance: float,
+        embedding: Optional[list[float]],
+    ) -> Optional[str]:
+        """Atomically soft-close `old_memory_id` and insert its replacement in one transaction."""
+        if self._pool is None or not user_id or not content.strip():
+            return None
+        with self._pool.connection(timeout=2.0) as conn:
+            with conn.cursor() as cur:
+                if old_memory_id:
+                    cur.execute(
+                        """
+                        UPDATE user_memories
+                        SET valid_until = now()
+                        WHERE persona = 'omniverse' AND id = %s::uuid AND user_id = %s AND valid_until IS NULL
+                        """,
+                        (old_memory_id, user_id),
+                    )
                 cur.execute(
                     """
                     INSERT INTO user_memories (persona, user_id, universe, memory_type, content, importance, embedding)
@@ -411,13 +488,13 @@ class PGStore:
         """Soft-close (supersede/delete) a memory via bi-temporal valid_until."""
         if self._pool is None or not memory_id or not user_id:
             return False
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
                     UPDATE user_memories
                     SET valid_until = now()
-                    WHERE id = %s::uuid AND user_id = %s AND valid_until IS NULL
+                    WHERE persona = 'omniverse' AND id = %s::uuid AND user_id = %s AND valid_until IS NULL
                     """,
                     (memory_id, user_id),
                 )
@@ -428,16 +505,16 @@ class PGStore:
     def clear_memories(self, user_id: str, universe: Optional[str] = None) -> int:
         if self._pool is None or not user_id:
             return 0
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 if universe:
                     cur.execute(
-                        "UPDATE user_memories SET valid_until = now() WHERE user_id = %s AND universe = %s AND valid_until IS NULL",
+                        "UPDATE user_memories SET valid_until = now() WHERE persona = 'omniverse' AND user_id = %s AND universe = %s AND valid_until IS NULL",
                         (user_id, universe),
                     )
                 else:
                     cur.execute(
-                        "UPDATE user_memories SET valid_until = now() WHERE user_id = %s AND valid_until IS NULL",
+                        "UPDATE user_memories SET valid_until = now() WHERE persona = 'omniverse' AND user_id = %s AND valid_until IS NULL",
                         (user_id,),
                     )
                 count = cur.rowcount
@@ -453,7 +530,7 @@ class PGStore:
     ) -> list[dict]:
         if self._pool is None or not user_id:
             return []
-        where = ["user_id = %s"]
+        where = ["persona = 'omniverse'", "user_id = %s"]
         params: list = [user_id]
         if not include_inactive:
             where.append("valid_until IS NULL")
@@ -461,7 +538,7 @@ class PGStore:
             where.append("(universe = 'all' OR universe = %s)")
             params.append(universe)
         params.append(limit)
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""

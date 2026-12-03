@@ -45,6 +45,25 @@ class TestServerFallback:
         assert out == "LOCAL"
         assert attempts["n"] == 2   # initial try + one retry, then fallback
 
+    def test_non_rate_limit_api_error_routes_to_fallback(self):
+        from groq import APIConnectionError
+
+        def primary():
+            req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            raise APIConnectionError(request=req)
+
+        assert server._with_fallback(primary, lambda: "LOCAL", retries=1, wait=0) == "LOCAL"
+
+    def test_non_rate_limit_api_error_without_fallback_reraises(self):
+        from groq import APIConnectionError
+
+        def primary():
+            req = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            raise APIConnectionError(request=req)
+
+        with pytest.raises(APIConnectionError):
+            server._with_fallback(primary, None, retries=0)
+
 
 # ── agent._with_fallback ──────────────────────────────────────────────────────
 

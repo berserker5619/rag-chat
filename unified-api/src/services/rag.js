@@ -1,8 +1,17 @@
 const axios          = require('axios');
 const CircuitBreaker = require('opossum');
+const config         = require('../config');
 
 const clients = {};
 const breakers = {};
+
+function buildHeaders(extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  if (config.internalApiToken) {
+    headers['X-Internal-Token'] = config.internalApiToken;
+  }
+  return headers;
+}
 
 const BREAKER_OPTIONS = {
   errorThresholdPercentage: 50,
@@ -27,7 +36,7 @@ function getClient(ragUrl) {
   const client = axios.create({
     baseURL: ragUrl,
     timeout: 120000,
-    headers: { 'Content-Type': 'application/json' },
+    headers: buildHeaders(),
   });
 
   client.interceptors.request.use(cfg => { cfg.metadata = { startTime: Date.now() }; return cfg; });
@@ -56,6 +65,7 @@ const buildBody   = (q, hist, u, userId) => {
 const call        = (ragUrl, fn) => getBreaker(ragUrl).fire(fn);
 
 module.exports = {
+  buildHeaders,
   health    : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health').then(r => r.data)),
   healthDeep: (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/health/deep').then(r => r.data)),
   stats     : (ragUrl)                    => call(ragUrl, () => getClient(ragUrl).get('/stats').then(r => r.data)),

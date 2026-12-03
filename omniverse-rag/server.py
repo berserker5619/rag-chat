@@ -12,10 +12,12 @@ Architecture:
 
 import os
 import sys
+import hmac
 import time
 import uuid
 import asyncio
 import logging
+import threading
 from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -28,7 +30,7 @@ from rag_core import build_llm_clients, sse as _sse  # noqa: E402
 
 import ollama
 from sentence_transformers import CrossEncoder
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -55,8 +57,16 @@ _llm = build_llm_clients(
 )
 groq_client      = _llm.client
 CHAT_MODEL       = _llm.chat_model
+MEMORY_MODEL     = os.getenv("MEMORY_MODEL", CHAT_MODEL)
 _fallback_client = _llm.fallback_client
 _FALLBACK_MODEL  = _llm.fallback_model
+
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "").strip()
+CORS_ORIGINS = [
+    o.strip()
+    for o in os.getenv("CORS_ORIGINS", "http://localhost:3001,http://localhost:8102").split(",")
+    if o.strip()
+]
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -83,34 +93,57 @@ log = logging.getLogger("omniverse-server")
 store: Optional[PGStore] = None
 reranker                 = None
 executor                 = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+memory_executor          = ThreadPoolExecutor(max_workers=1)
 rate_limiter: dict[str, list[float]] = {}
+_rate_limit_lock         = threading.Lock()
 
 
-def _safe_ip(request: Request) -> str:
+def _verify_internal_token(
+    x_internal_token: Optional[str] = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    if INTERNAL_API_TOKEN and not hmac.compare_digest(x_internal_token or "", INTERNAL_API_TOKEN):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing internal API token",
+        )
+
+
+def _rate_limit_key(request: Request, user_id: Optional[str] = None) -> str:
+    if user_id:
+        return f"user:{user_id}"
+    xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    if xff:
+        return xff
     return request.client.host if request.client else "unknown"
 
 
-def check_rate_limit(ip: str) -> bool:
+def check_rate_limit(key: str) -> bool:
     now = time.time()
-    hits = [t for t in rate_limiter.get(ip, []) if now - t < RATE_LIMIT_WINDOW]
-    if len(hits) >= RATE_LIMIT_REQUESTS:
-        rate_limiter[ip] = hits
-        return False
-    hits.append(now)
-    rate_limiter[ip] = hits
-    return True
+    with _rate_limit_lock:
+        hits = [t for t in rate_limiter.get(key, []) if now - t < RATE_LIMIT_WINDOW]
+        if len(hits) >= RATE_LIMIT_REQUESTS:
+            rate_limiter[key] = hits
+            return False
+        hits.append(now)
+        rate_limiter[key] = hits
+        return True
+
+
+def _check_rate_limit(request: Request, user_id: Optional[str] = None) -> bool:
+    return check_rate_limit(_rate_limit_key(request, user_id=user_id))
 
 
 async def _cleanup_rate_limiter():
     while True:
         await asyncio.sleep(RATE_LIMIT_WINDOW)
         now = time.time()
-        for ip in list(rate_limiter.keys()):
-            hits = [t for t in rate_limiter[ip] if now - t < RATE_LIMIT_WINDOW]
-            if hits:
-                rate_limiter[ip] = hits
-            else:
-                del rate_limiter[ip]
+        with _rate_limit_lock:
+            for ip in list(rate_limiter.keys()):
+                hits = [t for t in rate_limiter[ip] if now - t < RATE_LIMIT_WINDOW]
+                if hits:
+                    rate_limiter[ip] = hits
+                else:
+                    del rate_limiter[ip]
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -125,6 +158,7 @@ async def lifespan(app: FastAPI):
     log.info(f"Embed model : {EMBEDDING_MODEL}")
     log.info("=" * 60)
 
+    s: Optional[PGStore] = None
     try:
         s = PGStore(DATABASE_URL)
         s.open()
@@ -132,6 +166,11 @@ async def lifespan(app: FastAPI):
         store = s
         log.info(f"PostgreSQL connected — {store.stats()}")
     except Exception as e:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
         log.error(f"PostgreSQL unavailable: {e}")
         store = None
 
@@ -150,6 +189,7 @@ async def lifespan(app: FastAPI):
     if store is not None:
         store.close()
     executor.shutdown(wait=False)
+    memory_executor.shutdown(wait=False)
     log.info("Omniverse server shutting down")
 
 
@@ -157,7 +197,7 @@ app = FastAPI(title="Omniverse RAG API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins     = ["*"],
+    allow_origins     = CORS_ORIGINS,
     allow_credentials = True,
     allow_methods     = ["*"],
     allow_headers     = ["*"],
@@ -175,7 +215,7 @@ class ChatRequest(BaseModel):
     question  : str                      = Field(..., min_length=MIN_QUESTION_LENGTH, max_length=MAX_QUESTION_LENGTH)
     history   : List[Message]            = Field(default_factory=list)
     universe  : Optional[VALID_UNIVERSE] = Field(default="all")
-    continuity: Optional[str]            = Field(default=None)
+    continuity: Optional[str]            = Field(default=None, max_length=64)
     user_id   : Optional[str]            = Field(default=None, max_length=128)
 
     @field_validator("history")
@@ -338,7 +378,7 @@ def _generate_short(prompt: str, max_tokens: int = 200) -> str:
 
     def primary():
         r = groq_client.chat.completions.create(
-            model=CHAT_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
+            model=MEMORY_MODEL, messages=messages, temperature=0.0, max_tokens=max_tokens,
         )
         return (r.choices[0].message.content or "").strip()
 
@@ -352,6 +392,19 @@ def _generate_short(prompt: str, max_tokens: int = 200) -> str:
 
     res = _with_fallback(primary, fallback if _fallback_client else None)
     return res if isinstance(res, str) else ""
+
+
+async def _rewrite_query_safe(
+    loop: asyncio.AbstractEventLoop, question: str, history: list[dict],
+) -> str:
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(executor, rewrite_query, question, history, _generate_short),
+            timeout=3.0,
+        )
+    except Exception as e:
+        log.warning(f"Query rewrite timed out or failed, falling back to original question: {e}")
+        return question
 
 
 def _schedule_memory_update(user_id: Optional[str], universe: str,
@@ -375,7 +428,7 @@ def _schedule_memory_update(user_id: Optional[str], universe: str,
         except Exception as e:
             log.warning(f"[Memory] background reconcile failed: {e}")
 
-    executor.submit(_bg)
+    memory_executor.submit(_bg)
 
 
 def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
@@ -440,38 +493,43 @@ def _generate_stream(prompt: str):
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @app.get("/health")
-async def health():
+def health():
     if store is None:
         return {
-            "status"          : "degraded",
-            "storage"         : "postgresql+pgvector",
-            "universes"       : [],
-            "chunks"          : 0,
-            "embedded_chunks" : 0,
-            "chat_model"      : CHAT_MODEL,
-            "embed_model"     : EMBEDDING_MODEL,
-            "continuity_graph": {"total_entities": 0, "colliding_entities": 0},
+            "status"     : "degraded",
+            "storage"    : "postgresql+pgvector",
+            "chat_model" : CHAT_MODEL,
+            "embed_model": EMBEDDING_MODEL,
         }
-    st = store.stats()
+    ping_fn = getattr(store, "ping", None)
+    try:
+        ok = bool(ping_fn()) if callable(ping_fn) else True
+    except Exception:
+        ok = False
     return {
-        "status"          : "ok" if st["total_chunks"] > 0 else "degraded",
-        "storage"         : "postgresql+pgvector",
-        "universes"       : list(st["universes"].keys()),
-        "chunks"          : st["total_chunks"],
-        "embedded_chunks" : st["embedded_chunks"],
-        "chat_model"      : CHAT_MODEL,
-        "embed_model"     : EMBEDDING_MODEL,
-        "continuity_graph": st["continuity_graph"],
+        "status"     : "ok" if ok else "degraded",
+        "storage"    : "postgresql+pgvector",
+        "chat_model" : CHAT_MODEL,
+        "embed_model": EMBEDDING_MODEL,
     }
 
 
 @app.get("/health/deep")
-async def health_deep():
-    rag_ok = store is not None and store.stats()["total_chunks"] > 0
+async def health_deep(request: Request):
+    if not _check_rate_limit(request):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
+    loop = asyncio.get_running_loop()
+    rag_ok = False
+    if store is not None:
+        try:
+            st = await loop.run_in_executor(executor, store.stats)
+            rag_ok = st["total_chunks"] > 0
+        except Exception:
+            rag_ok = False
     llm_ok = False
     try:
         await asyncio.wait_for(
-            asyncio.get_running_loop().run_in_executor(
+            loop.run_in_executor(
                 None,
                 lambda: groq_client.chat.completions.create(
                     model=CHAT_MODEL, messages=[{"role": "user", "content": "ping"}], max_tokens=5,
@@ -491,13 +549,13 @@ async def health_deep():
 
 
 @app.get("/stats")
-async def stats():
+def stats():
     st = store.stats() if store else {"universes": {}, "total_chunks": 0, "embedded_chunks": 0, "continuity_graph": {}}
     return {**st, "storage": "postgresql+pgvector", "reranker": reranker is not None}
 
 
 @app.get("/continuities")
-async def continuities(universe: Optional[str] = None, limit: int = 100):
+def continuities(universe: Optional[str] = None, limit: int = Query(100, ge=1, le=500)):
     if store is None:
         return {"universe": universe or "all", "colliding_entities": [], "stats": {"total_entities": 0, "colliding_entities": 0}}
     return {
@@ -507,8 +565,15 @@ async def continuities(universe: Optional[str] = None, limit: int = 100):
     }
 
 
-@app.get("/memories")
-async def get_memories(user_id: str, universe: Optional[str] = None, include_inactive: bool = False):
+@app.get("/memories", dependencies=[Depends(_verify_internal_token)])
+def get_memories(
+    request: Request,
+    user_id: str = Query(..., min_length=1, max_length=64),
+    universe: Optional[str] = None,
+    include_inactive: bool = False,
+):
+    if not _check_rate_limit(request, user_id=user_id):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
     return {
@@ -517,27 +582,39 @@ async def get_memories(user_id: str, universe: Optional[str] = None, include_ina
     }
 
 
-@app.delete("/memories/{memory_id}")
-async def delete_memory(memory_id: str, user_id: str):
+@app.delete("/memories/{memory_id}", dependencies=[Depends(_verify_internal_token)])
+def delete_memory(
+    memory_id: uuid.UUID,
+    request: Request,
+    user_id: str = Query(..., min_length=1, max_length=64),
+):
+    if not _check_rate_limit(request, user_id=user_id):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
-    closed = store.close_memory(memory_id, user_id)
+    closed = store.close_memory(str(memory_id), user_id)
     if not closed:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found")
-    return {"ok": True, "id": memory_id}
+    return {"ok": True, "id": str(memory_id)}
 
 
-@app.delete("/memories")
-async def clear_user_memories(user_id: str, universe: Optional[str] = None):
+@app.delete("/memories", dependencies=[Depends(_verify_internal_token)])
+def clear_user_memories(
+    request: Request,
+    user_id: str = Query(..., min_length=1, max_length=64),
+    universe: Optional[str] = None,
+):
+    if not _check_rate_limit(request, user_id=user_id):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
     count = store.clear_memories(user_id=user_id, universe=universe)
     return {"ok": True, "cleared": count}
 
 
-@app.post("/chat")
+@app.post("/chat", dependencies=[Depends(_verify_internal_token)])
 async def chat(req: ChatRequest, request: Request):
-    if not check_rate_limit(_safe_ip(request)):
+    if not _check_rate_limit(request, user_id=req.user_id):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
@@ -547,7 +624,7 @@ async def chat(req: ChatRequest, request: Request):
     loop     = asyncio.get_running_loop()
 
     # Layer 1: Contextual query rewriting for follow-up turns
-    search_q = await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
+    search_q = await _rewrite_query_safe(loop, req.question, history)
 
     # Wiki retrieval + Layer 3 long-term pgvector memory recall
     chunks, sources, plan = await loop.run_in_executor(
@@ -584,9 +661,9 @@ async def chat(req: ChatRequest, request: Request):
     }
 
 
-@app.post("/chat/stream")
+@app.post("/chat/stream", dependencies=[Depends(_verify_internal_token)])
 async def chat_stream(req: ChatRequest, request: Request):
-    if not check_rate_limit(_safe_ip(request)):
+    if not _check_rate_limit(request, user_id=req.user_id):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
@@ -595,7 +672,7 @@ async def chat_stream(req: ChatRequest, request: Request):
     history  = [m.model_dump() for m in req.history]
     loop     = asyncio.get_running_loop()
 
-    search_q = await loop.run_in_executor(executor, rewrite_query, req.question, history, _generate_short)
+    search_q = await _rewrite_query_safe(loop, req.question, history)
     chunks, sources, plan = await loop.run_in_executor(
         executor, lambda: _retrieve_planned(search_q, universe, req.continuity),
     )
@@ -610,47 +687,62 @@ async def chat_stream(req: ChatRequest, request: Request):
     unique_sources = list(dict.fromkeys(sources))[:5]
 
     async def stream_gen():
-        yield _sse({"type": "sources", "sources": unique_sources})
+        cancel_event = threading.Event()
         q: asyncio.Queue = asyncio.Queue()
         collected_tokens: list[str] = []
 
         def _run():
+            stream = None
             try:
                 stream = _generate_stream(prompt)
                 if stream is not None:
                     for chunk in stream:
+                        if cancel_event.is_set():
+                            break
                         token = chunk.choices[0].delta.content
                         if token:
                             collected_tokens.append(token)
                             loop.call_soon_threadsafe(q.put_nowait, ("token", token))
             except Exception as e:
                 log.error(f"Stream error: {e}")
-                loop.call_soon_threadsafe(q.put_nowait, ("error", "Stream failed"))
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(q.put_nowait, ("error", "Stream failed"))
             finally:
+                if cancel_event.is_set() and stream is not None:
+                    close_fn = getattr(stream, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except Exception:
+                            pass
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
-        loop.run_in_executor(executor, _run)
-        deadline = loop.time() + REQUEST_TIMEOUT
-        while True:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                yield _sse({"type": "error", "message": "Stream timed out"})
-                return
-            try:
-                item = await asyncio.wait_for(q.get(), timeout=remaining)
-            except asyncio.TimeoutError:
-                yield _sse({"type": "error", "message": "Stream timed out"})
-                return
-            if item is None:
-                break
-            kind, payload = item
-            if kind == "error":
-                yield _sse({"type": "error", "message": payload})
-                return
-            yield _sse({"type": "token", "token": payload})
-        if collected_tokens:
-            _schedule_memory_update(req.user_id, universe, req.question, "".join(collected_tokens))
-        yield _sse({"type": "done"})
+        try:
+            yield _sse({"type": "sources", "sources": unique_sources})
+            loop.run_in_executor(executor, _run)
+            deadline = loop.time() + REQUEST_TIMEOUT
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    yield _sse({"type": "error", "message": "Stream timed out", "content": "Stream timed out"})
+                    return
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=remaining)
+                except asyncio.TimeoutError:
+                    yield _sse({"type": "error", "message": "Stream timed out", "content": "Stream timed out"})
+                    return
+                if item is None:
+                    break
+                kind, payload = item
+                if kind == "error":
+                    yield _sse({"type": "error", "message": payload, "content": payload})
+                    return
+                yield _sse({"type": "token", "token": payload})
+            if collected_tokens:
+                _schedule_memory_update(req.user_id, universe, req.question, "".join(collected_tokens))
+            yield _sse({"type": "done"})
+        finally:
+            cancel_event.set()
 
     return StreamingResponse(
         stream_gen(), media_type="text/event-stream",
@@ -658,9 +750,9 @@ async def chat_stream(req: ChatRequest, request: Request):
     )
 
 
-@app.post("/agent")
-async def agent_chat(req: AgentRequest, request: Request):
-    if not check_rate_limit(_safe_ip(request)):
+@app.post("/agent", dependencies=[Depends(_verify_internal_token)])
+def agent_chat(req: AgentRequest, request: Request):
+    if not _check_rate_limit(request, user_id=req.user_id):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
@@ -689,9 +781,9 @@ async def agent_chat(req: AgentRequest, request: Request):
     }
 
 
-@app.post("/agent/stream")
+@app.post("/agent/stream", dependencies=[Depends(_verify_internal_token)])
 async def agent_stream(req: AgentRequest, request: Request):
-    if not check_rate_limit(_safe_ip(request)):
+    if not _check_rate_limit(request, user_id=req.user_id):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Rate limit exceeded")
     if store is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="PostgreSQL store not connected")
@@ -701,46 +793,71 @@ async def agent_stream(req: AgentRequest, request: Request):
 
     async def stream_gen():
         loop = asyncio.get_running_loop()
+        cancel_event = threading.Event()
         q: asyncio.Queue = asyncio.Queue()
 
         def _run():
+            gen = None
             try:
                 retrieve_fn = lambda qu, c=None: _retrieve(qu, continuity=c, universe=universe)
                 lookup_fn   = lambda n, c=None: _lookup(n, continuity=c, universe=universe)
                 compare_fn  = lambda e: _compare_continuities(e, universe=universe)
-                for event in run_agent(
+                gen = run_agent(
                     req.question, history=history, universe=universe,
                     retrieve_fn=retrieve_fn, lookup_fn=lookup_fn, compare_fn=compare_fn,
-                ):
+                )
+                for event in gen:
+                    if cancel_event.is_set():
+                        break
                     loop.call_soon_threadsafe(q.put_nowait, event)
             except Exception as e:
                 log.error(f"Agent stream error: {e}")
-                loop.call_soon_threadsafe(q.put_nowait, {"type": "error", "content": "Agent execution failed"})
+                if not cancel_event.is_set():
+                    loop.call_soon_threadsafe(
+                        q.put_nowait,
+                        {"type": "error", "message": "Agent execution failed", "content": "Agent execution failed"},
+                    )
             finally:
+                if cancel_event.is_set() and gen is not None:
+                    close_fn = getattr(gen, "close", None)
+                    if callable(close_fn):
+                        try:
+                            close_fn()
+                        except Exception:
+                            pass
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
-        loop.run_in_executor(executor, _run)
-        deadline = loop.time() + AGENT_TIMEOUT
-        while True:
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                yield _sse({"type": "error", "message": "Agent timed out"})
-                return
-            try:
-                event = await asyncio.wait_for(q.get(), timeout=min(remaining, 30))
-            except asyncio.TimeoutError:
-                yield _sse({"type": "error", "message": "Agent timed out"})
-                return
-            if event is None:
-                yield _sse({"type": "done"})
-                return
-            if event["type"] == "final_answer":
-                yield _sse({"type": "final_answer", "content": event["content"]})
-                yield _sse({"type": "sources", "sources": event.get("sources", [])})
-            elif event["type"] == "answer_token":
-                yield _sse({"type": "token", "token": event["token"]})
-            else:
-                yield _sse(event)
+        try:
+            loop.run_in_executor(executor, _run)
+            deadline = loop.time() + AGENT_TIMEOUT
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    yield _sse({"type": "error", "message": "Agent timed out", "content": "Agent timed out"})
+                    return
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=min(remaining, 15.0))
+                except asyncio.TimeoutError:
+                    if deadline - loop.time() <= 0:
+                        yield _sse({"type": "error", "message": "Agent timed out", "content": "Agent timed out"})
+                        return
+                    yield ": ping\n\n"
+                    continue
+                if event is None:
+                    yield _sse({"type": "done"})
+                    return
+                if event["type"] == "final_answer":
+                    yield _sse({"type": "final_answer", "content": event["content"]})
+                    yield _sse({"type": "sources", "sources": event.get("sources", [])})
+                elif event["type"] == "answer_token":
+                    yield _sse({"type": "token", "token": event["token"]})
+                elif event["type"] == "error":
+                    msg = event.get("message") or event.get("content") or "Agent execution failed"
+                    yield _sse({"type": "error", "message": msg, "content": msg})
+                else:
+                    yield _sse(event)
+        finally:
+            cancel_event.set()
 
     return StreamingResponse(
         stream_gen(), media_type="text/event-stream",
@@ -750,4 +867,4 @@ async def agent_stream(req: AgentRequest, request: Request):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("server:app", host="0.0.0.0", port=8002, reload=False)
+    uvicorn.run("server:app", host=os.getenv("HOST", "127.0.0.1"), port=8002, reload=False)

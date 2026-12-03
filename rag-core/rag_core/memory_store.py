@@ -53,12 +53,18 @@ class PGMemoryStore:
         """Best-effort connect + ensure schema. Returns None if Postgres is offline."""
         if not database_url:
             return None
+        store: Optional["PGMemoryStore"] = None
         try:
             store = cls(database_url, persona)
             store.open()
             store.ensure_schema()
             return store
         except Exception as e:
+            if store is not None:
+                try:
+                    store.close()
+                except Exception:
+                    pass
             log.warning(f"[{persona}] PGMemoryStore unavailable (continuing without long-term memory): {e}")
             return None
 
@@ -78,6 +84,11 @@ class PGMemoryStore:
             configure=_configure,
             open=True,
         )
+        try:
+            self._pool.wait(timeout=5.0)
+        except Exception:
+            self.close()
+            raise
 
     def close(self) -> None:
         if self._pool is not None:
@@ -86,7 +97,7 @@ class PGMemoryStore:
 
     def ensure_schema(self) -> None:
         assert self._pool is not None
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=5.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(MEMORY_SCHEMA_SQL)
             conn.commit()
@@ -101,7 +112,7 @@ class PGMemoryStore:
         if self._pool is None or not user_id:
             return []
         uni = universe or "all"
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 if query_embedding is not None:
                     cur.execute(
@@ -155,7 +166,7 @@ class PGMemoryStore:
     def touch_memories(self, memory_ids: list[str]) -> None:
         if self._pool is None or not memory_ids:
             return
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE user_memories SET access_count = access_count + 1, last_accessed = now() WHERE id = ANY(%s::uuid[])",
@@ -174,7 +185,7 @@ class PGMemoryStore:
     ) -> Optional[str]:
         if self._pool is None or not user_id or not content.strip():
             return None
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
@@ -192,7 +203,7 @@ class PGMemoryStore:
     def close_memory(self, memory_id: str, user_id: str) -> bool:
         if self._pool is None or not memory_id or not user_id:
             return False
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE user_memories SET valid_until = now() WHERE id = %s::uuid AND persona = %s AND user_id = %s AND valid_until IS NULL",
@@ -202,10 +213,42 @@ class PGMemoryStore:
             conn.commit()
         return changed
 
+    def supersede_memory(
+        self,
+        old_memory_id: str,
+        user_id: str,
+        universe: str,
+        memory_type: str,
+        content: str,
+        importance: float,
+        embedding: Optional[list[float]],
+    ) -> Optional[str]:
+        """Atomically close an existing memory and insert its replacement in a single transaction."""
+        if self._pool is None or not old_memory_id or not user_id or not content.strip():
+            return None
+        with self._pool.connection(timeout=2.0) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE user_memories SET valid_until = now() WHERE id = %s::uuid AND persona = %s AND user_id = %s AND valid_until IS NULL",
+                    (old_memory_id, self.persona, user_id),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO user_memories (persona, user_id, universe, memory_type, content, importance, embedding)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id::text
+                    """,
+                    (self.persona, user_id, universe or "all", memory_type or "fact",
+                     content.strip(), float(importance), embedding),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        return row[0] if row else None
+
     def clear_memories(self, user_id: str, universe: Optional[str] = None) -> int:
         if self._pool is None or not user_id:
             return 0
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 if universe:
                     cur.execute(
@@ -238,7 +281,7 @@ class PGMemoryStore:
             where.append("(universe = 'all' OR universe = %s)")
             params.append(universe)
         params.append(limit)
-        with self._pool.connection() as conn:
+        with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""
