@@ -16,7 +16,17 @@ CHAT_MODEL      = os.environ.get("CHAT_MODEL", "openai/gpt-oss-120b")
 MEMORY_MODEL    = os.environ.get("MEMORY_MODEL", CHAT_MODEL)
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 
-LLM_BACKEND       = os.environ.get("LLM_BACKEND", "groq").lower()
+def resolve_llm_backend(env: dict[str, str] | None = None) -> str:
+    """Resolve active LLM backend: `USE_GROQ=true` -> groq, `false` -> ollama."""
+    source = os.environ if env is None else env
+    if "USE_GROQ" in source:
+        use_groq = source["USE_GROQ"].strip().lower() in {"1", "true", "yes", "on"}
+        return "groq" if use_groq else "ollama"
+    return source.get("LLM_BACKEND", "groq").strip().lower()
+
+
+USE_GROQ          = resolve_llm_backend() == "groq"
+LLM_BACKEND       = resolve_llm_backend()
 OLLAMA_BASE_URL   = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_CHAT_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.2:3b")
 

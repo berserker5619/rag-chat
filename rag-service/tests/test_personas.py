@@ -87,3 +87,17 @@ def test_prompt_builders_all_personas():
     assert "Document: Sample Source" in dark_chat
     assert "lookup_subject" in dark.build_agent_prompt("Heaven's Gate", history, scratchpad)
     assert "Observed fact." in dark.build_synthesis_prompt("Heaven's Gate", history, scratchpad)
+
+
+def test_use_groq_flag_resolution():
+    from config import resolve_llm_backend
+
+    assert resolve_llm_backend({"USE_GROQ": "true"}) == "groq"
+    assert resolve_llm_backend({"USE_GROQ": "TRUE"}) == "groq"
+    assert resolve_llm_backend({"USE_GROQ": "1"}) == "groq"
+    assert resolve_llm_backend({"USE_GROQ": "false"}) == "ollama"
+    assert resolve_llm_backend({"USE_GROQ": "0"}) == "ollama"
+    assert resolve_llm_backend({"USE_GROQ": ""}) == "ollama"
+    assert resolve_llm_backend({"USE_GROQ": "false", "LLM_BACKEND": "groq"}) == "ollama"
+    assert resolve_llm_backend({"LLM_BACKEND": "ollama"}) == "ollama"
+    assert resolve_llm_backend({}) == "groq"

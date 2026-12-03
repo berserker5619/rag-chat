@@ -38,6 +38,18 @@ services:
       timeout: 5s
       retries: 10
 
+  ollama:
+    image: ollama/ollama:latest
+    container_name: rag-ollama
+    restart: unless-stopped
+    volumes:
+      - ${OLLAMA_MODELS_DIR:-~/.ollama}:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   rag-service:
     build:
       context: .
@@ -47,21 +59,21 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      ollama:
+        condition: service_healthy
     environment:
       HOST: 0.0.0.0
       PORT: 8000
       DATABASE_URL: postgresql://${POSTGRES_USER:-omniverse}:${POSTGRES_PASSWORD:-omniverse}@postgres:5432/${POSTGRES_DB:-omniverse}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       CHAT_MODEL: ${CHAT_MODEL:-openai/gpt-oss-120b}
-      MEMORY_MODEL: ${MEMORY_MODEL:-openai/gpt-oss-120b}
-      LLM_BACKEND: ${LLM_BACKEND:-groq}
-      OLLAMA_HOST: ${OLLAMA_HOST:-http://host.docker.internal:11434}
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      MEMORY_MODEL: ${MEMORY_MODEL:-llama3.2:3b}
+      USE_GROQ: ${USE_GROQ:-false}
+      OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434/v1}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-llama3.2:3b}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}
       CORS_ORIGINS: http://localhost:3001,http://localhost:8100,http://localhost:8101,http://localhost:8102
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
