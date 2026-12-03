@@ -546,3 +546,14 @@ First build changed both `namespace` and `applicationId` to `com.darkarchive.app
 - Removed legacy `onepiece-rag/`, `foundation-rag/`, `omniverse-rag/` folders (~8.1 GB), old local Ollama models (~17 GB), and unused Docker images/cache (~10+ GB) → **~35+ GB reclaimed**.
 - Updated `hooks/pre-push` to gate all 4 active suites (**309/309 passing**: `unified-app` 161, `unified-api` 82, `rag-service` 50, `rag-core` 16).
 - Live end-to-end RAG chats verified `200 OK` with grounded Postgres sources across all 3 personas via Docker Model Runner.
+
+---
+
+### Omniverse Theme Redesign, Nexus Logo & Android Launcher Icons (PR #3)
+
+- **Celestial Gold & Deep Nebula Theme** (`unified-app/src/theme/variables.omniverse.scss`, `environment.omniverse.ts`, `index.omniverse.html`):
+  - Dark mode: midnight indigo (`#070b18` / `#0e1428`), solar gold (`#f59e0b`), starlight cyan (`#38bdf8`), nebula indigo (`#818cf8`), WCAG AA user bubble gradient (`#b45309` → `#0369a1`).
+  - Light mode: starlight ivory (`#f8f7f2`), deep midnight ink (`#0f172a`), WCAG AA gold (`#b45309`) & cyan (`#0369a1`) accents.
+- **Armillary Rings + 3-Star Nexus Logo** (`unified-app/src/assets/icon/omniverse-icon.svg`): custom 256×256 vector crest representing Star Wars, Marvel, and DC.
+- **Android Adaptive & Legacy Icons:** Generated all 10 antialiased PNGs (`ic_launcher_foreground_omniverse.png` 108dp + `ic_launcher_omniverse.png` 48dp across `mdpi`–`xxxhdpi`) + `ic_launcher_otakuai.png` restore backups across all 5 densities for `build-apk.ps1`, with `launcherBg: "#070B18"` in `personas.json`.
+- **Mobile CI:** All 3 signed APKs (`darkarchive`, `otakuai`, `omniverse`) verified building green on GitHub Actions (`Build & Sign APK`).
