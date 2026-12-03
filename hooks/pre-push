@@ -36,17 +36,11 @@ run_suite "Angular  (unified-app)" \
 run_suite "Express  (unified-api)" \
     bash -c "cd '${ROOT}/unified-api'    && npx jest --forceExit --no-coverage"
 
-run_suite "Python   (foundation-rag)" \
-    bash -c "cd '${ROOT}/foundation-rag' && python -m pytest -q"
-
-run_suite "Python   (onepiece-rag)" \
-    bash -c "cd '${ROOT}/onepiece-rag'   && python -m pytest -q"
-
 run_suite "Python   (rag-core)" \
     bash -c "cd '${ROOT}/rag-core'       && python -m pytest -q"
 
-run_suite "Python   (omniverse-rag)" \
-    bash -c "cd '${ROOT}/omniverse-rag'  && python -m pytest -q"
+run_suite "Python   (rag-service)" \
+    bash -c "cd '${ROOT}/rag-service'    && python -m pytest -q"
 
 echo ""
 divider

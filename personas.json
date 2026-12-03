@@ -2,12 +2,11 @@
   "_comment": "Single source of truth for personas. Used by start-unified.ps1 and .github/workflows/build-apk.yml. Backend config (unified-api/src/config/index.js) must list the same ids.",
   "defaultAndroidPersona": "otakuai",
   "androidDefaults": { "launcherBg": "#0A0A14" },
+  "ragService": { "dir": "rag-service", "port": 8000 },
   "personas": [
     {
       "id": "darkarchive",
       "name": "Dark Archive",
-      "ragDir": "foundation-rag",
-      "ragPort": 8001,
       "devPort": 8100,
       "devConfig": "",
       "prodConfig": "production",
@@ -16,8 +15,6 @@
     {
       "id": "otakuai",
       "name": "OtakuAI",
-      "ragDir": "onepiece-rag",
-      "ragPort": 8000,
       "devPort": 8101,
       "devConfig": "otakuai",
       "prodConfig": "production-otakuai",
@@ -26,8 +23,6 @@
     {
       "id": "omniverse",
       "name": "Omniverse",
-      "ragDir": "omniverse-rag",
-      "ragPort": 8002,
       "devPort": 8102,
       "devConfig": "omniverse",
       "prodConfig": "production-omniverse",

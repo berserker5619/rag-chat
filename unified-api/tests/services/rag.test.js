@@ -85,3 +85,61 @@ describe('rag service — X-Internal-Token forwarding', () => {
     expect(mockClient.post).toHaveBeenCalledWith('/agent/stream', expect.objectContaining({ question: 'hi', user_id: 'user-1' }), expect.any(Object));
   });
 });
+
+describe('rag service — unified rag-service URL routing', () => {
+  const ENV_KEYS = [
+    'RAG_SERVICE_URL',
+    'FOUNDATION_RAG_URL',
+    'DARKARCHIVE_RAG_URL',
+    'ONEPIECE_RAG_URL',
+    'OTAKUAI_RAG_URL',
+    'OMNIVERSE_RAG_URL',
+  ];
+  const savedEnv = {};
+
+  beforeEach(() => {
+    for (const k of ENV_KEYS) {
+      savedEnv[k] = process.env[k];
+      delete process.env[k];
+    }
+    jest.resetModules();
+  });
+
+  afterEach(() => {
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] === undefined) {
+        delete process.env[k];
+      } else {
+        process.env[k] = savedEnv[k];
+      }
+    }
+    jest.resetModules();
+  });
+
+  it('routes all three personas to http://127.0.0.1:8000/{persona} by default', () => {
+    const { configs } = require('../../src/config');
+    expect(configs.darkarchive.ragUrl).toBe('http://127.0.0.1:8000/darkarchive');
+    expect(configs.otakuai.ragUrl).toBe('http://127.0.0.1:8000/otakuai');
+    expect(configs.omniverse.ragUrl).toBe('http://127.0.0.1:8000/omniverse');
+  });
+
+  it('strips trailing slashes from RAG_SERVICE_URL and respects per-persona overrides', () => {
+    process.env.RAG_SERVICE_URL = 'http://10.0.0.5:9000///';
+    process.env.FOUNDATION_RAG_URL = 'http://custom-dark:8111';
+    const { configs } = require('../../src/config');
+    expect(configs.darkarchive.ragUrl).toBe('http://custom-dark:8111');
+    expect(configs.otakuai.ragUrl).toBe('http://10.0.0.5:9000/otakuai');
+    expect(configs.omniverse.ragUrl).toBe('http://10.0.0.5:9000/omniverse');
+  });
+
+  it('axios preserves the /{persona} baseURL path when calling relative endpoints like /chat', () => {
+    const axios = jest.requireActual('axios');
+    const client = axios.create({ baseURL: 'http://127.0.0.1:8000/omniverse' });
+
+    expect(client.getUri({ url: '/chat' })).toBe('http://127.0.0.1:8000/omniverse/chat');
+    expect(client.getUri({ url: '/chat/stream' })).toBe('http://127.0.0.1:8000/omniverse/chat/stream');
+    expect(client.getUri({ url: '/agent/stream' })).toBe('http://127.0.0.1:8000/omniverse/agent/stream');
+    expect(client.getUri({ url: '/health' })).toBe('http://127.0.0.1:8000/omniverse/health');
+    expect(client.getUri({ url: '/stats' })).toBe('http://127.0.0.1:8000/omniverse/stats');
+  });
+});

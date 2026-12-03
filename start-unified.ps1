@@ -1,4 +1,4 @@
-# start-unified.ps1 -- Start unified API + RAG services + Angular dev servers
+﻿# start-unified.ps1 -- Start unified API + RAG services + Angular dev servers
 # Personas are defined in personas.json (add a persona there; no edits needed here).
 # Usage:
 #   .\start-unified.ps1 -App darkarchive    (default)
@@ -13,8 +13,11 @@ $root        = $PSScriptRoot
 $ngrokDomain = 'precisely-nearby-foal.ngrok-free.app'
 $apiPort     = 3001
 
+$configJson = Get-Content (Join-Path $root 'personas.json') -Raw | ConvertFrom-Json
+$ragService = $configJson.ragService
+
 $personas = @{}
-foreach ($p in (Get-Content (Join-Path $root 'personas.json') -Raw | ConvertFrom-Json).personas) {
+foreach ($p in $configJson.personas) {
   $personas[$p.id] = $p
 }
 
@@ -23,11 +26,11 @@ if ($App -ne 'both' -and -not $personas.ContainsKey($App)) {
   exit 1
 }
 
-function Start-Rag($p) {
-  $ragDir = Join-Path $root $p.ragDir
-  $cmd    = "Set-Location '$ragDir'; python -m uvicorn server:app --host 0.0.0.0 --port $($p.ragPort)"
+function Start-Rag {
+  $ragDir = Join-Path $root $ragService.dir
+  $cmd    = "Set-Location '$ragDir'; python -m uvicorn server:app --host 127.0.0.1 --port $($ragService.port)"
   $proc   = Start-Process powershell -ArgumentList '-NoExit', '-Command', $cmd -PassThru
-  Write-Host "  RAG  [$($p.id)] PID $($proc.Id)  -> http://localhost:$($p.ragPort)" -ForegroundColor Gray
+  Write-Host "  RAG  [unified] PID $($proc.Id)  -> http://127.0.0.1:$($ragService.port)  (all personas)" -ForegroundColor Gray
 }
 
 function Start-Api {
@@ -58,8 +61,8 @@ Write-Host ""
 
 $targets = if ($App -eq 'both') { @($personas.Values) } else { @($personas[$App]) }
 
-# RAG services
-foreach ($p in $targets) { Start-Rag $p }
+# Unified RAG service (serves all personas on one port)
+Start-Rag
 Start-Sleep -Seconds 5
 
 # Single unified API (serves all personas on one port)

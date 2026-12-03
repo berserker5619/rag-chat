@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, ViewChild, ElementRef } from '@angular/core';
+import { Component, OnInit, OnDestroy, ViewChild, ElementRef, AfterViewInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
@@ -19,14 +19,17 @@ import {
   checkmarkCircleOutline, hourglassOutline, documentTextOutline,
   star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
   send, alertCircleOutline, bookmark, bookmarkOutline, ellipsisHorizontalOutline,
+  sunnyOutline, moonOutline, cloudOfflineOutline, libraryOutline, chatbubbleEllipsesOutline,
 } from 'ionicons/icons';
 import { Clipboard } from '@capacitor/clipboard';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { ChatService, Message } from '../services/chat.service';
 import { AuthService } from '../services/auth.service';
+import { ThemeService } from '../services/theme.service';
 import { BookmarksPage } from '../bookmarks/bookmarks.page';
 import { MarkdownPipe } from '../pipes/markdown.pipe';
 import { environment } from '../../environments/environment';
+import type { Universe } from '../../environments/types';
 
 @Component({
   selector   : 'app-home',
@@ -40,7 +43,7 @@ import { environment } from '../../environments/environment';
     MarkdownPipe,
   ],
 })
-export class HomePage implements OnInit, OnDestroy {
+export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('messageList') messageList!: ElementRef<HTMLDivElement>;
   @ViewChild('inputField')  inputField!: IonTextarea;
 
@@ -53,7 +56,6 @@ export class HomePage implements OnInit, OnDestroy {
   serverOffline  = false;
   showScrollFab  = false;
   showRecent     = false;
-  chipsOpen      = true;
   tipsExpanded   = true;
   chunkCount     = 0;
   sourcesHidden  = false;
@@ -64,13 +66,14 @@ export class HomePage implements OnInit, OnDestroy {
   private subs: Subscription[] = [];
 
   constructor(
-    public  chatService: ChatService,
-    public  authService: AuthService,
-    private toast      : ToastController,
-    private alertCtrl  : AlertController,
-    private modalCtrl  : ModalController,
-    private actionSheet: ActionSheetController,
-    private router     : Router,
+    public  chatService : ChatService,
+    public  authService : AuthService,
+    public  themeService: ThemeService,
+    private toast       : ToastController,
+    private alertCtrl   : AlertController,
+    private modalCtrl   : ModalController,
+    private actionSheet : ActionSheetController,
+    private router      : Router,
   ) {
     addIcons({
       personCircleOutline, flash, flashOutline, trashOutline, gridOutline,
@@ -78,15 +81,17 @@ export class HomePage implements OnInit, OnDestroy {
       checkmarkCircleOutline, hourglassOutline, documentTextOutline,
       star, starOutline, copyOutline, arrowDownCircleOutline, timeOutline,
       send, alertCircleOutline, bookmark, bookmarkOutline, ellipsisHorizontalOutline,
+      sunnyOutline, moonOutline, cloudOfflineOutline, libraryOutline, chatbubbleEllipsesOutline,
     });
   }
 
   ngOnInit() {
+    this.themeService.init();
     this.subs.push(
       this.chatService.messages$.subscribe(msgs => {
         this.messages = msgs;
         if (msgs.some(m => m.id !== 'welcome')) this.tipsExpanded = false;
-        if (!msgs.length && this.chatService['historyLoadedSubject']?.value) {
+        if (!msgs.length && this.chatService.historyLoaded) {
           this.chatService.addWelcomeMessage();
         }
         setTimeout(() => this.scrollToBottom(), 50);
@@ -107,25 +112,26 @@ export class HomePage implements OnInit, OnDestroy {
     this.fetchStats();
   }
 
-  ngOnDestroy() { this.subs.forEach(s => s.unsubscribe()); }
+  ngAfterViewInit() { this.scrollToBottom(); }
+  ngOnDestroy()     { this.subs.forEach(s => s.unsubscribe()); }
 
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   private fetchStats() {
     this.chatService.stats().subscribe({
-      next : d => { this.chunkCount = d.chunks || d.rag?.total_chunks || 0; this.serverOffline = false; },
-      error: () => { this.serverOffline = true; },
+      next : d   => { this.chunkCount = d.chunks || d.rag?.total_chunks || 0; this.serverOffline = false; },
+      error: err => { this.serverOffline = err?.status === 0 || err?.status >= 500 || !err?.status; },
     });
   }
 
-  // ── Universe (OtakuAI only) ────────────────────────────────────────────────
+  // ── Universe ───────────────────────────────────────────────────────────────
 
   setUniverse(key: string) {
     this.chatService.setUniverse(key);
-    this.chipsOpen = true;
+    this.tipsExpanded = true;
   }
 
-  get activeUniverse() {
+  get activeUniverse(): Universe | undefined {
     return this.persona.universes.find(u => u.key === this.selectedUniverse) || this.persona.universes[0];
   }
 
@@ -142,9 +148,9 @@ export class HomePage implements OnInit, OnDestroy {
 
   // ── Computed ───────────────────────────────────────────────────────────────
 
-  get charCount():      number  { return this.question.length; }
-  get showCounter():    boolean { return this.charCount > 400; }
-  get charsLeft():      number  { return 500 - this.charCount; }
+  get charCount():       number  { return this.question.length; }
+  get showCounter():     boolean { return this.charCount > 400; }
+  get charsLeft():       number  { return 500 - this.charCount; }
   get isLastStreaming(): boolean { return this.messages.length > 0 && !!this.messages[this.messages.length - 1].streaming; }
   get hasRealMessages(): boolean { return this.messages.some(m => m.id !== 'welcome'); }
 
@@ -165,9 +171,9 @@ export class HomePage implements OnInit, OnDestroy {
     } else {
       this.chatService.sendMessage(q);
     }
-    this.question   = '';
-    this.showRecent  = false;
-    this.chipsOpen   = false;
+    this.question     = '';
+    this.showRecent   = false;
+    this.tipsExpanded = false;
     setTimeout(() => this.scrollToBottom(), 100);
   }
 
@@ -179,7 +185,7 @@ export class HomePage implements OnInit, OnDestroy {
 
   toggleAgentMode() {
     this.chatService.toggleAgentMode();
-    this.showToast(this.agentMode ? 'AGENT MODE OFF' : 'AGENT MODE — multi-step reasoning');
+    this.showToast(this.agentMode ? 'AGENT MODE — multi-step reasoning' : 'AGENT MODE OFF');
   }
 
   // ── Tips ───────────────────────────────────────────────────────────────────
@@ -245,7 +251,6 @@ export class HomePage implements OnInit, OnDestroy {
           this.chatService.clearMessages();
           this.chatService.clearSession().subscribe();
           this.expandedSteps.clear();
-          this.chipsOpen   = true;
           this.tipsExpanded = true;
         }},
       ],
@@ -263,7 +268,7 @@ export class HomePage implements OnInit, OnDestroy {
 
   onImageError(e: Event) {
     // Hide the card (not remove) — Angular owns the node and would re-render it.
-    const card = (e.target as HTMLImageElement)?.closest('.record-card') as HTMLElement | null;
+    const card = (e.target as HTMLImageElement)?.closest('.character-card') as HTMLElement | null;
     if (card) card.style.display = 'none';
   }
 
@@ -290,7 +295,7 @@ export class HomePage implements OnInit, OnDestroy {
   }
 }
 
-// ── Dark Archive static chips ──────────────────────────────────────────────────
+// ── Dark Archive static chips (used when persona.hasUniverses is false) ──────
 
 const CHIPS = [
   'Who was Ted Bundy and how did he evade capture for so long?',

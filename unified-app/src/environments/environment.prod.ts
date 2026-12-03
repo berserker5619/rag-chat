@@ -5,8 +5,11 @@ export const environment = {
   apiUrl     : 'https://precisely-nearby-foal.ngrok-free.app/darkarchive',
   socketPath : '/darkarchive/socket.io',
   persona    : {
-    appId      : 'darkarchive' as const,
-    titleParts : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
+    appId           : 'darkarchive' as const,
+    displayName     : 'Dark Archive',
+    inputPlaceholder: 'Query the Dark Archive...',
+    agentPlaceholder: 'Run a DeepScan investigation...',
+    titleParts      : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
     accentColor: '#cc0000',
     accentDim  : '#8b0000',
     welcomeMessage:

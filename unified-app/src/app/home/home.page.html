@@ -2,21 +2,26 @@
   <ion-toolbar class="app-toolbar">
 
     <ion-title>
-      <div class="title-wrap title-text">
-        <span class="title-scp">{{ persona.titleParts.pre }}</span>
-        <span class="title-sep">{{ persona.titleParts.sep }}</span>
-        <span class="title-main">{{ persona.titleParts.main }}</span>
-        <span class="title-badge">{{ persona.titleParts.badge }}</span>
+      <div class="title-wrap">
+        <span class="title-text">{{ persona.titleParts.pre }} {{ persona.titleParts.sep }} {{ persona.titleParts.main }}</span>
+        <span class="title-badge" *ngIf="persona.titleParts.badge">{{ persona.titleParts.badge }}</span>
       </div>
     </ion-title>
 
     <ion-buttons slot="end">
-      <ion-button (click)="goToProfile()" fill="clear">
-        <ion-icon name="person-circle-outline" class="toolbar-icon"></ion-icon>
+      <ion-button (click)="themeService.toggle()" fill="clear">
+        <ion-icon
+          [name]="themeService.isDark ? 'sunny-outline' : 'moon-outline'"
+          [class.icon-sun]="themeService.isDark"
+          [class.icon-moon]="!themeService.isDark">
+        </ion-icon>
       </ion-button>
-      <ion-button (click)="toggleAgentMode()" fill="clear" class="scan-toggle"
-                  [class.scan-active]="agentMode">
-        <ion-icon [name]="agentMode ? 'flash' : 'flash-outline'" class="icon-agent"></ion-icon>
+      <ion-button (click)="toggleAgentMode()" fill="clear">
+        <ion-icon
+          [name]="agentMode ? 'flash' : 'flash-outline'"
+          class="icon-agent"
+          [class.neon-active]="agentMode">
+        </ion-icon>
       </ion-button>
       <ion-button (click)="openBookmarks()" fill="clear">
         <ion-icon name="bookmark-outline" class="toolbar-icon"></ion-icon>
@@ -27,247 +32,249 @@
       <ion-button (click)="clearChat()" fill="clear">
         <ion-icon name="trash-outline" class="toolbar-icon"></ion-icon>
       </ion-button>
+      <ion-button (click)="goToProfile()" fill="clear">
+        <ion-icon name="person-circle-outline" class="toolbar-icon"></ion-icon>
+      </ion-button>
     </ion-buttons>
 
   </ion-toolbar>
 
-  <!-- Universe tabs (OtakuAI only) -->
-  @if (persona.hasUniverses) {
-    <div class="universe-tabs">
-      @for (u of persona.universes; track u.key) {
-        <div class="universe-tab"
-             [class.tab-active]="selectedUniverse === u.key"
-             (click)="setUniverse(u.key)">
-          <span class="tab-emoji">{{ u.emoji }}</span>
-          <span class="tab-label">{{ u.label }}</span>
-        </div>
-      }
+  <!-- Universe selector -->
+  <div class="universe-bar" *ngIf="persona.hasUniverses">
+    <div
+      *ngFor="let u of persona.universes"
+      class="universe-chip"
+      [class.universe-active]="selectedUniverse === u.key"
+      (click)="setUniverse(u.key)">
+      <span class="universe-emoji">{{ u.emoji }}</span>
+      <span class="universe-label">{{ u.label }}</span>
     </div>
-  }
-
-  <!-- Status bar -->
-  <div class="status-bar">
-    <span class="status-dot" [class.dot-agent]="agentMode"></span>
-    <span class="status-text">
-      {{ agentMode ? 'AGENT MODE — Multi-step reasoning active' : 'READY — Archive access nominal' }}
-    </span>
-    <span class="status-chunks">{{ chunkCount | number }} entries</span>
   </div>
 
-  <!-- Agent-mode bar (shown only in agent mode) -->
-  @if (agentMode) {
-    <div class="agent-bar">
-      <ion-icon name="flash"></ion-icon>
-      <span>Agent Mode — Multi-step reasoning active</span>
-    </div>
-  }
-
   <!-- Offline banner -->
-  @if (serverOffline) {
-    <div class="offline-banner">
-      <ion-icon name="alert-circle-outline"></ion-icon>
-      <span>OFFLINE — Connection lost</span>
-    </div>
-  }
+  <div class="offline-banner" *ngIf="serverOffline">
+    <ion-icon name="cloud-offline-outline"></ion-icon>
+    <span>Server offline — check your connection</span>
+  </div>
+
+  <!-- Agent mode bar -->
+  <div class="agent-bar" *ngIf="agentMode">
+    <span class="agent-bar-dot"></span>
+    <ion-icon name="flash"></ion-icon>
+    <span>Agent Mode active — AI searches before answering</span>
+    <span class="agent-bar-entries" *ngIf="chunkCount">{{ chunkCount | number }} entries indexed</span>
+  </div>
+
+  <!-- Stats bar (when not in agent mode) -->
+  <div class="stats-bar" *ngIf="!agentMode && chunkCount">
+    <ion-icon name="library-outline"></ion-icon>
+    <span>{{ chunkCount | number }} entries indexed</span>
+  </div>
 
 </ion-header>
 
 <ion-content class="chat-content" [scrollEvents]="false">
-
   <div class="message-list" #messageList (scroll)="onScroll($event)">
+    <div class="messages-inner">
 
-    <!-- Prompt chips panel -->
-    <div class="chips-panel tips-panel" [class.chips-expanded]="chipsOpen">
-      <div class="chips-header tips-header" (click)="chipsOpen = !chipsOpen">
-        <span class="chips-header-left">
-          <ion-icon name="grid-outline"></ion-icon>
-          <span>{{ agentMode ? 'AGENT QUERIES' : 'SAMPLE QUERIES' }}</span>
-        </span>
-        <ion-icon [name]="chipsOpen ? 'chevron-up-outline' : 'chevron-down-outline'" class="chips-chevron"></ion-icon>
-      </div>
-      <div class="chips-body tips-body" [class.chips-body-open]="chipsOpen" [class.tips-body-visible]="chipsOpen">
-        @for (chip of activeChips; track chip) {
-          <span class="query-chip chip" (click)="askChip(chip)">{{ chip }}</span>
-        }
-      </div>
-    </div>
+      <!-- Tips + chips panel -->
+      <div class="tips-panel" [class.tips-expanded]="tipsExpanded">
+        <div class="tips-header" (click)="toggleTips()">
+          <span class="tips-header-left">
+            <span class="tips-emoji">{{ activeUniverse?.emoji || '💡' }}</span>
+            <span class="tips-label">
+              {{ persona.hasUniverses
+                ? (activeUniverse?.label === 'All'
+                    ? (persona.allUniversesLabel || 'Ask anything')
+                    : 'Ask about ' + activeUniverse?.label)
+                : (agentMode ? 'AGENT QUERIES' : 'SAMPLE QUERIES') }}
+            </span>
+          </span>
+          <ion-icon
+            [name]="tipsExpanded ? 'chevron-up-outline' : 'chevron-down-outline'"
+            class="tips-chevron">
+          </ion-icon>
+        </div>
 
-    <!-- Messages -->
-    @for (msg of messages; track trackByMessage($index, msg)) {
-
-      <!-- User -->
-      @if (msg.role === 'user') {
-        <div class="msg-row user-row">
-          <div class="msg user-msg user-message">
-            <span class="msg-label">&gt; QUERY</span>
-            <p class="msg-text message-text">{{ msg.content }}</p>
-            <span class="msg-time">{{ formatTime(msg.timestamp) }}</span>
+        <div class="tips-body" [class.tips-body-visible]="tipsExpanded">
+          <div class="tips-chips-label">
+            <ion-icon [name]="agentMode ? 'flash' : 'chatbubble-ellipses-outline'"></ion-icon>
+            {{ agentMode ? 'Agent mode — try a deep question' : 'Try asking...' }}
+          </div>
+          <div class="tips-chips">
+            <span
+              *ngFor="let chip of activeChips"
+              class="chip"
+              [class.agent-chip]="agentMode"
+              (click)="askChip(chip)">
+              {{ chip }}
+            </span>
           </div>
         </div>
-      }
+      </div>
 
-      <!-- Assistant -->
-      @if (msg.role === 'assistant') {
-        <div class="msg-row assistant-row">
-          <div class="msg assistant-msg assistant-message" [class.scanning]="msg.streaming" [class.streaming]="msg.streaming" [class.agent-msg]="msg.agentMode">
+      <ng-container *ngFor="let msg of messages; trackBy: trackByMessage">
 
-            <!-- Thinking -->
-            @if (msg.streaming && !msg.content && !msg.agentSteps?.length) {
-              <div class="scanning-dots">
-                <span></span><span></span><span></span>
-                <span class="scanning-label">ACCESSING ARCHIVE...</span>
+        <!-- Welcome message — full-width card, no bubble/avatar -->
+        <div *ngIf="msg.id === 'welcome'" class="welcome-card">
+          <div class="welcome-body" [innerHTML]="msg.content | markdown"></div>
+        </div>
+
+        <!-- User message -->
+        <div *ngIf="msg.role === 'user' && msg.id !== 'welcome'" class="message-row user-row">
+          <div class="message user-message">
+            <p class="message-text user-text">{{ msg.content }}</p>
+            <div class="message-meta">
+              <span class="time">{{ formatTime(msg.timestamp) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Assistant message — full-width editorial card matching intro -->
+        <div *ngIf="msg.role === 'assistant' && msg.id !== 'welcome'" class="message-row assistant-row">
+
+          <div class="message assistant-message"
+               [class.streaming]="msg.streaming"
+               [class.agent-message]="msg.agentMode">
+
+            <!-- Compact card header -->
+            <div class="assistant-header">
+              <div class="assistant-identity">
+                <span class="avatar" [class.agent-avatar]="msg.agentMode">
+                  {{ msg.agentMode ? '⚡' : '✦' }}
+                </span>
+                <span class="assistant-name">
+                  {{ persona.displayName || (persona.titleParts.pre + ' ' + persona.titleParts.main) }}
+                </span>
+                <span *ngIf="msg.agentMode" class="agent-badge">Agent</span>
+                <span *ngIf="msg.streaming" class="streaming-badge">Generating…</span>
               </div>
-            }
+              <span *ngIf="!msg.streaming" class="time">{{ formatTime(msg.timestamp) }}</span>
+            </div>
+
+            <!-- Thinking indicator -->
+            <div *ngIf="msg.streaming && !msg.content && !msg.agentSteps?.length" class="thinking">
+              <span></span><span></span><span></span>
+            </div>
 
             <!-- Agent steps -->
-            @if (msg.agentMode && msg.agentSteps?.length) {
-              <div class="agent-steps">
+            <div *ngIf="msg.agentMode && msg.agentSteps?.length" class="agent-steps">
 
-                @if (msg.streaming) {
-                  @for (step of msg.agentSteps; track $index) {
-                    <div class="step-live">
-                      @if (step.type === 'thought') {
-                        <div class="step-thought"><ion-icon name="bulb-outline"></ion-icon> {{ step.content }}</div>
-                      }
-                      @if (step.type === 'action') {
-                        <div class="step-action">
-                          <ion-icon name="search-outline"></ion-icon>
-                          QUERYING: {{ step.tool }}({{ step.input }})
-                          <span class="step-spinner"></span>
-                        </div>
-                      }
-                      @if (step.type === 'observation') {
-                        <div class="step-obs">
-                          <ion-icon name="checkmark-circle-outline"></ion-icon>
-                          RETRIEVED: {{ (step.sources || []).join(', ') || 'results' }}
-                        </div>
-                      }
-                      @if (step.type === 'status') {
-                        <div class="step-status"><ion-icon name="hourglass-outline"></ion-icon> {{ step.content }}</div>
-                      }
-                    </div>
-                  }
-                  @if (msg.streaming && !msg.content) {
-                    <div class="analyzing"><span></span><span></span><span></span> SYNTHESIZING...</div>
-                  }
-                }
-
-                @if (!msg.streaming) {
-                  <div class="steps-summary" (click)="toggleSteps(msg.id)">
+              <ng-container *ngIf="msg.streaming">
+                <div *ngFor="let step of msg.agentSteps" class="step-live">
+                  <span *ngIf="step.type === 'thought'" class="step-thought">
+                    <ion-icon name="bulb-outline"></ion-icon> {{ step.content }}
+                  </span>
+                  <span *ngIf="step.type === 'action'" class="step-action">
                     <ion-icon name="search-outline"></ion-icon>
-                    <span>{{ countSearches(msg) }} {{ countSearches(msg) === 1 ? 'query' : 'queries' }}</span>
-                    <ion-icon [name]="isStepsExpanded(msg.id) ? 'chevron-up-outline' : 'chevron-down-outline'" class="chevron"></ion-icon>
-                  </div>
-                  @if (isStepsExpanded(msg.id)) {
-                    <div class="steps-detail">
-                      @for (step of msg.agentSteps; track $index) {
-                        @if (step.type === 'action') {
-                          <div class="step-item step-action">
-                            <ion-icon name="search-outline"></ion-icon> {{ step.tool }}({{ step.input }})
-                          </div>
-                        }
-                        @if (step.type === 'observation') {
-                          <div class="step-item step-obs">
-                            <ion-icon name="checkmark-circle-outline"></ion-icon>
-                            {{ (step.sources || []).join(', ') || 'retrieved' }}
-                          </div>
-                        }
-                      }
+                    Searching: {{ step.tool }}({{ step.input }})
+                    <span class="step-spinner"></span>
+                  </span>
+                  <span *ngIf="step.type === 'observation'" class="step-obs">
+                    <ion-icon name="checkmark-circle-outline"></ion-icon>
+                    Found: {{ (step.sources || []).join(', ') || 'results' }}
+                  </span>
+                  <span *ngIf="step.type === 'status'" class="step-status">
+                    <ion-icon name="hourglass-outline"></ion-icon>
+                    {{ step.content }}
+                  </span>
+                </div>
+                <div *ngIf="msg.streaming && !msg.content" class="step-analyzing">
+                  <span></span><span></span><span></span>
+                  Analyzing...
+                </div>
+              </ng-container>
+
+              <ng-container *ngIf="!msg.streaming">
+                <div class="steps-summary" (click)="toggleSteps(msg.id)">
+                  <ion-icon name="search-outline"></ion-icon>
+                  <span>{{ countSearches(msg) }} search{{ countSearches(msg) !== 1 ? 'es' : '' }}</span>
+                  <ion-icon
+                    [name]="isStepsExpanded(msg.id) ? 'chevron-up-outline' : 'chevron-down-outline'"
+                    class="chevron">
+                  </ion-icon>
+                </div>
+                <div class="steps-expanded" *ngIf="isStepsExpanded(msg.id)">
+                  <ng-container *ngFor="let step of msg.agentSteps">
+                    <div class="step-item" *ngIf="step.type === 'action'">
+                      <span class="step-action">
+                        <ion-icon name="search-outline"></ion-icon>
+                        {{ step.tool }}({{ step.input }})
+                      </span>
                     </div>
-                  }
-                }
-
-              </div>
-            }
-
-            <!-- Content -->
-            @if (msg.id === 'welcome') {
-              <div class="welcome-text welcome-card"><pre class="welcome-pre welcome-body">{{ msg.content }}</pre></div>
-            }
-            @if (msg.content && msg.id !== 'welcome') {
-              <div class="msg-text message-text agent-answer" [innerHTML]="msg.content | markdown"></div>
-            }
-
-            <!-- Case-file images -->
-            @if (msg.images?.length && !msg.streaming) {
-              <div class="record-images">
-                @for (img of msg.images; track img.title) {
-                  <div class="record-card" (click)="openLink(img.page)">
-                    <img class="record-photo" [src]="img.thumb" [alt]="img.title"
-                         loading="lazy" referrerpolicy="no-referrer" (error)="onImageError($event)">
-                    <div class="record-meta">
-                      <span class="record-tag">FILE</span>
-                      <span class="record-title">{{ img.title }}</span>
+                    <div class="step-item" *ngIf="step.type === 'observation'">
+                      <span class="step-obs">
+                        <ion-icon name="checkmark-circle-outline"></ion-icon>
+                        {{ (step.sources || []).join(', ') || 'results' }}
+                      </span>
                     </div>
-                  </div>
-                }
+                  </ng-container>
+                </div>
+              </ng-container>
+
+            </div>
+
+            <!-- Answer -->
+            <div *ngIf="msg.content" class="message-text" [class.agent-answer]="msg.agentMode"
+                 [innerHTML]="msg.content | markdown">
+            </div>
+
+            <!-- Character images -->
+            <div *ngIf="msg.images?.length && !msg.streaming" class="character-images">
+              <div *ngFor="let img of msg.images" class="character-card" (click)="openLink(img.page)">
+                <img class="character-photo" [src]="img.thumb" [alt]="img.title"
+                     loading="lazy" referrerpolicy="no-referrer" (error)="onImageError($event)">
+                <span class="character-name">{{ img.title }}</span>
               </div>
-            }
+            </div>
 
             <!-- Sources -->
-            @if (msg.sources?.length && !msg.streaming && !sourcesHidden) {
-              <div class="sources">
-                <ion-icon name="document-text-outline"></ion-icon>
-                @for (s of msg.sources; track s) {
-                  <span class="source-tag source-chip" (click)="copy(s)" title="Copy">{{ s }}</span>
-                }
-              </div>
-            }
+            <div *ngIf="msg.sources?.length && !msg.streaming && !sourcesHidden" class="sources">
+              <ion-icon name="library-outline"></ion-icon>
+              <span *ngFor="let s of msg.sources" class="source-chip" (click)="copy(s)">{{ s }}</span>
+            </div>
 
-            <!-- Actions -->
-            @if (msg.content && !msg.streaming && msg.id !== 'welcome') {
-              <div class="msg-actions message-actions">
-                <span class="msg-time time">{{ formatTime(msg.timestamp) }}</span>
-                <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)">
+            <!-- Message actions -->
+            <div *ngIf="msg.content && !msg.streaming" class="message-actions">
+              <span class="actions-hint">Tap a source to copy</span>
+              <div class="actions-buttons">
+                <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)" aria-label="Bookmark">
                   <ion-icon slot="icon-only"
-                    [name]="bookmarkedIds.has(msg.id) ? 'star' : 'star-outline'"
-                    [class.starred]="bookmarkedIds.has(msg.id)">
+                    [name]="chatService.isBookmarked(msg.id) ? 'star' : 'star-outline'"
+                    [class.star-active]="chatService.isBookmarked(msg.id)">
                   </ion-icon>
                 </ion-button>
-                <ion-button fill="clear" size="small" (click)="copy(msg.content)">
+                <ion-button fill="clear" size="small" (click)="copy(msg.content)" aria-label="Copy answer">
                   <ion-icon name="copy-outline" slot="icon-only"></ion-icon>
                 </ion-button>
               </div>
-            }
+            </div>
 
           </div>
         </div>
-      }
 
-    }
+      </ng-container>
 
-    <div style="height: 20px"></div>
+      <div style="height: 16px"></div>
+    </div>
   </div>
 
-  <!-- Scroll FAB -->
-  @if (showScrollFab) {
-    <div class="scroll-fab" (click)="scrollToBottom()">
-      <ion-icon name="arrow-down-circle-outline"></ion-icon>
-    </div>
-  }
+  <div class="scroll-fab" *ngIf="showScrollFab" (click)="scrollToBottom()">
+    <ion-icon name="arrow-down-circle-outline"></ion-icon>
+  </div>
 
 </ion-content>
 
-<!-- Input -->
 <ion-footer class="ion-no-border">
   <ion-toolbar class="input-toolbar">
-    <div class="input-wrap" [class.input-scanning]="agentMode">
-
-      <!-- Recent queries dropdown -->
-      @if (showRecent && recentQueries.length) {
-        <div class="recent-panel">
-          @for (r of recentQueries; track r) {
-            <div class="recent-item" (click)="useRecent(r)">
-              <ion-icon name="time-outline"></ion-icon> {{ r }}
-            </div>
-          }
-        </div>
-      }
+    <div class="input-container" [class.agent-input]="agentMode">
 
       <ion-textarea
         #inputField
         [(ngModel)]="question"
-        [placeholder]="agentMode ? 'Ask a complex question...' : 'Enter query...'"
+        [placeholder]="agentMode
+          ? (persona.agentPlaceholder || 'Ask a complex multi-step question...')
+          : (persona.inputPlaceholder || 'Ask anything...')"
         [rows]="1"
         [autoGrow]="true"
         [maxlength]="500"
@@ -275,21 +282,23 @@
         (focus)="showRecent = true"
         (blur)="onBlur()"
         [disabled]="loading"
-        class="query-input">
+        class="chat-input">
       </ion-textarea>
 
-      @if (showCounter) {
-        <span class="char-count char-counter" [class.char-warn]="charCount > 480">{{ charsLeft }}</span>
-      }
+      <span *ngIf="showCounter" class="char-counter" [class.char-warn]="charCount > 480">
+        {{ charsLeft }}
+      </span>
 
       <ion-button
         (click)="send()"
         [disabled]="!question.trim() || loading"
-        fill="solid"
+        fill="clear"
         shape="round"
-        class="transmit-btn send-button"
-        [class.transmit-scanning]="agentMode">
-        <ion-icon [name]="loading ? 'hourglass-outline' : 'send'" slot="icon-only"></ion-icon>
+        class="send-button">
+        <ion-icon
+          [name]="loading ? 'hourglass-outline' : 'send'"
+          slot="icon-only">
+        </ion-icon>
       </ion-button>
 
     </div>

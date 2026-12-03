@@ -9,13 +9,17 @@ export interface Universe {
 }
 
 export interface Persona {
-  appId          : AppId;
-  titleParts     : { pre: string; sep: string; main: string; badge: string };
-  accentColor    : string;
-  accentDim      : string;
-  welcomeMessage : string;
-  hasUniverses   : boolean;
-  defaultUniverse: string | null;
-  universes      : Universe[];
-  avatarFallback : string;
+  appId            : AppId;
+  displayName     ?: string;
+  inputPlaceholder?: string;
+  agentPlaceholder?: string;
+  allUniversesLabel?: string;
+  titleParts       : { pre: string; sep: string; main: string; badge: string };
+  accentColor      : string;
+  accentDim        : string;
+  welcomeMessage   : string;
+  hasUniverses     : boolean;
+  defaultUniverse  : string | null;
+  universes        : Universe[];
+  avatarFallback   : string;
 }
