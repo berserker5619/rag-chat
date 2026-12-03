@@ -504,3 +504,45 @@ First build changed both `namespace` and `applicationId` to `com.darkarchive.app
 - `adb uninstall <package>` required before reinstall when signature changes (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`)
 
 **Status:** Both APKs installed on physical device. OtakuAI (`com.otakuai.app`) and Dark Archive (`com.darkarchive.app`) coexist with correct names and custom icons.
+
+
+---
+
+## 2026-12-03
+
+### Omniverse Persona, Shared `pgvector` Context Memory & Editorial UI (PR #1)
+
+**Omniverse & `rag-core`:**
+- Added third persona **Omniverse** (Star Wars Canon/Legends, Marvel Earth-616/MCU/Ultimate, DC Prime Earth/Elseworlds) with `ContinuityGraph` cross-timeline collision detection, dialectic comparison mode, and cosmic-violet Angular theme (`variables.omniverse.scss`).
+- Migrated Omniverse vector + full-text storage to **PostgreSQL 16 + `pgvector`** (468,895 embedded chunks, HNSW + GIN `tsvector` hybrid RRF search).
+- Built shared **3-tier Context Memory Engine** in `rag-core/rag_core/memory.py` + `memory_store.py`: bi-temporal `user_memories` table scoped by `persona`, contextual query rewriting, composite similarity + recency + importance recall, Mem0-style `ADD/UPDATE/DELETE/NOOP` reconciler, atomic `supersede_memory()`, and `/memories` CRUD API.
+- Switched default Groq model from retired `llama-3.3-70b-versatile` to `openai/gpt-oss-120b` with `groq.APIError` fallback.
+- Upgraded assistant answer UI to full-width editorial cards matching `.welcome-card`, fixed Angular ViewEncapsulation markdown styling via `::ng-deep`, and added `SecurityContext.HTML` XSS sanitization in `MarkdownPipe`.
+
+---
+
+### Unified Architecture Refactor & Full Docker Stack (PR #2)
+
+**1. Single Multi-Persona Backend (`rag-service/` on `:8000`):**
+- Collapsed `onepiece-rag`, `foundation-rag`, and `omniverse-rag` into **one FastAPI process** (`rag-service/server.py`) serving `/{persona}/*` (`omniverse`, `otakuai`, `darkarchive`) with one shared CrossEncoder reranker, one `PGVectorStore` connection pool, split `db_executor`/`stream_executor` pools, dedicated `memory_executor`, `X-Internal-Token` auth, IP + user rate limiting, and SSE keepalive pings.
+- Extracted thin persona specs into `rag-service/personas/{base,continuity,omniverse,otakuai,darkarchive}.py` and one generic ReAct loop in `rag-service/agent.py` (with premature `FINAL_ANSWER` nudges, parenthesized title parsing, and OtakuAI 6-search budget).
+- Added `USE_GROQ` env flag (`true` → Groq API with local fallback; `false` → 100% local model) and automatic `MEMORY_MODEL` resolution.
+
+**2. Lossless ChromaDB → PostgreSQL Migration (zero re-embedding):**
+- Added `persona` column + composite indexes to `chunks` and `entities` (`rag-service/schema.sql`) while preserving all 468,895 Omniverse chunks untouched.
+- Copied all 607,920 existing ChromaDB vectors directly into Postgres (`otakuai` 140,050 across 6 anime universes + `darkarchive` 467,870) → **1,076,815 / 1,076,815 embedded chunks** in one PostgreSQL database.
+
+**3. Single Canonical Frontend (`unified-app/`):**
+- Promoted the full-width editorial `HomePage` into canonical `home.page.{ts,html,scss}` for all 3 personas, removed `home.page.otakuai.*` and `angular.json` page `fileReplacements`, and moved Dark Archive's obsidian/crimson palette into `variables.scss` (with WCAG AA contrast `#ef4444` / `#f87171` and `darkOnly: true`).
+- Fixed `environment.otakuai.ts` to target `http://localhost:3001/otakuai`.
+
+**4. Full 5-Container Docker Compose + Docker Model Runner:**
+- Containerized the entire stack in root `docker-compose.yml` (`omniverse-postgres`, `rag-mongo`, `rag-service`, `unified-api`, `unified-web` serving `:8100`/`:8101`/`:8102` via non-root `nginxinc/nginx-unprivileged:alpine` with gzip, security headers, and immutable asset caching).
+- Wired `rag-service` to **Docker Model Runner** (`http://model-runner.docker.internal/engines/llama.cpp/v1`) using OpenAI-compatible `/v1/chat/completions` (`ai/llama3.2`) and `/v1/embeddings` (`hf.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0`, 768-dim).
+- **AMD 780M Vulkan workaround:** `docker model configure <model> -- --device none` (and `--mode embedding` on `nomic-embed-text-v1.5`) avoids `vk::PhysicalDevice::createDevice: ErrorExtensionNotPresent` and delivers ~26 tok/s on CPU.
+- Managed `omniverse_pgdata` volume in `docker-compose.yml` for fresh clones; gitignored local `docker-compose.override.yml` mounts the existing external `omniverse-rag_omniverse_pgdata` volume.
+
+**5. Cleanup & Verification:**
+- Removed legacy `onepiece-rag/`, `foundation-rag/`, `omniverse-rag/` folders (~8.1 GB), old local Ollama models (~17 GB), and unused Docker images/cache (~10+ GB) → **~35+ GB reclaimed**.
+- Updated `hooks/pre-push` to gate all 4 active suites (**309/309 passing**: `unified-app` 161, `unified-api` 82, `rag-service` 50, `rag-core` 16).
+- Live end-to-end RAG chats verified `200 OK` with grounded Postgres sources across all 3 personas via Docker Model Runner.
