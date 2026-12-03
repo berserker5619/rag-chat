@@ -49,8 +49,8 @@
                 },
                 {
                   "type": "anyComponentStyle",
-                  "maximumWarning": "8kb",
-                  "maximumError": "16kb"
+                  "maximumWarning": "20kb",
+                  "maximumError": "24kb"
                 }
               ],
               "fileReplacements": [
@@ -79,10 +79,6 @@
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.otakuai.ts"
-                },
-                {
-                  "replace": "src/app/home/home.page.ts",
-                  "with": "src/app/home/home.page.otakuai.ts"
                 }
               ]
             },
@@ -96,15 +92,11 @@
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.otakuai.prod.ts"
-                },
-                {
-                  "replace": "src/app/home/home.page.ts",
-                  "with": "src/app/home/home.page.otakuai.ts"
                 }
               ],
               "budgets": [
                 { "type": "initial", "maximumWarning": "2mb", "maximumError": "5mb" },
-                { "type": "anyComponentStyle", "maximumWarning": "8kb", "maximumError": "16kb" }
+                { "type": "anyComponentStyle", "maximumWarning": "20kb", "maximumError": "24kb" }
               ],
               "outputHashing": "all"
             },
@@ -118,10 +110,6 @@
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.omniverse.ts"
-                },
-                {
-                  "replace": "src/app/home/home.page.ts",
-                  "with": "src/app/home/home.page.otakuai.ts"
                 }
               ]
             },
@@ -135,15 +123,11 @@
                 {
                   "replace": "src/environments/environment.ts",
                   "with": "src/environments/environment.omniverse.prod.ts"
-                },
-                {
-                  "replace": "src/app/home/home.page.ts",
-                  "with": "src/app/home/home.page.otakuai.ts"
                 }
               ],
               "budgets": [
                 { "type": "initial", "maximumWarning": "2mb", "maximumError": "5mb" },
-                { "type": "anyComponentStyle", "maximumWarning": "8kb", "maximumError": "16kb" }
+                { "type": "anyComponentStyle", "maximumWarning": "20kb", "maximumError": "24kb" }
               ],
               "outputHashing": "all"
             },

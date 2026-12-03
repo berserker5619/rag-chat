@@ -5,13 +5,14 @@ const request = require('supertest');
 const chatRouter = require('../../src/routes/chat');
 
 describe('POST /chat — guest vs authenticated userId forwarding', () => {
-  function buildApp({ sessionUserId = null, deviceId = null } = {}) {
+  function buildApp({ sessionUserId = null, deviceId = null, appConfig = { hasUniverses: true } } = {}) {
     const app = express();
     const mockChat = jest.fn().mockResolvedValue({ answer: 'hello', sources: [] });
     app.use(express.json());
     app.use((req, _res, next) => {
       req.session = sessionUserId ? { userId: sessionUserId } : {};
       req.deviceId = deviceId;
+      req.appConfig = appConfig;
       req.rag = { chat: mockChat };
       next();
     });
@@ -45,5 +46,19 @@ describe('POST /chat — guest vs authenticated userId forwarding', () => {
 
     expect(res.status).toBe(200);
     expect(mockChat).toHaveBeenCalledWith('Who is Luffy?', [], 'onepiece', null);
+  });
+
+  it('passes universe=null when appConfig.hasUniverses is false', async () => {
+    const { app, mockChat } = buildApp({
+      sessionUserId: null,
+      appConfig: { hasUniverses: false },
+    });
+
+    const res = await request(app)
+      .post('/chat')
+      .send({ question: 'What is SCP-173?' });
+
+    expect(res.status).toBe(200);
+    expect(mockChat).toHaveBeenCalledWith('What is SCP-173?', [], null, null);
   });
 });

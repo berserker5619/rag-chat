@@ -1,0 +1,2 @@
+# Own import root so `config`, `store`, `agent`, `personas` resolve; rag-core for `rag_core`.
+search-path = [".", "../rag-core"]

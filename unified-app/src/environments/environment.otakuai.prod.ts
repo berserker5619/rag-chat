@@ -5,8 +5,11 @@ export const environment = {
   apiUrl    : 'https://precisely-nearby-foal.ngrok-free.app/otakuai',
   socketPath: '/otakuai/socket.io',
   persona   : {
-    appId      : 'otakuai' as AppId,
-    titleParts : { pre: 'OTAKU', sep: '///', main: 'AI', badge: '' },
+    appId            : 'otakuai' as AppId,
+    displayName      : 'OtakuAI',
+    inputPlaceholder : 'Ask anything anime & manga...',
+    allUniversesLabel: 'Ask anything anime & manga',
+    titleParts       : { pre: 'OTAKU', sep: '///', main: 'AI', badge: '' },
     accentColor: '#00d4ff',
     accentDim  : '#0088aa',
     welcomeMessage:

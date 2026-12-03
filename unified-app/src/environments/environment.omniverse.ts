@@ -5,8 +5,11 @@ export const environment = {
   apiUrl    : 'http://localhost:3001/omniverse',
   socketPath: '/omniverse/socket.io',
   persona   : {
-    appId      : 'omniverse' as AppId,
-    titleParts : { pre: 'OMNI', sep: '///', main: 'VERSE', badge: 'MULTIVERSE' },
+    appId            : 'omniverse' as AppId,
+    displayName      : 'Omniverse',
+    inputPlaceholder : 'Ask anything across Star Wars, Marvel & DC...',
+    allUniversesLabel: 'Ask anything across Star Wars, Marvel & DC',
+    titleParts       : { pre: 'OMNI', sep: '///', main: 'VERSE', badge: 'MULTIVERSE' },
     accentColor: '#a855f7',
     accentDim  : '#6b21a8',
     welcomeMessage:

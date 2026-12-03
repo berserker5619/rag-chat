@@ -1,14 +1,41 @@
-:root {
+// Dark Archive theme — obsidian & crimson (canonical for both default and dark palette)
+:root,
+:root.ion-palette-dark {
+  --accent    : var(--c-blue);
+  --accent-dim: #8b0000;
+
+  --c-bg       : #080808;
+  --c-surface  : #0f0f0f;
+  --c-surface-2: #161616;
+  --c-border   : #2a0a0a;
+
+  --c-text : #e4e4e4;
+  --c-muted: #8a8a8a;
+
+  --c-blue  : #ef4444;
+  --c-pink  : #ff3333;
+  --c-purple: #f87171;
+  --c-cyan  : #00cc66;
+
+  --c-blue-rgb  : 239, 68, 68;
+  --c-pink-rgb  : 255, 51, 51;
+  --c-purple-rgb: 248, 113, 113;
+  --c-cyan-rgb  : 0, 204, 102;
+
+  --c-user-from: #991b1b;
+  --c-user-to  : #cc0000;
+
   --ion-color-primary         : #cc0000;
-  --ion-color-primary-rgb     : 204,0,0;
+  --ion-color-primary-rgb     : 204, 0, 0;
   --ion-color-primary-contrast: #ffffff;
   --ion-color-primary-shade   : #8b0000;
   --ion-color-primary-tint    : #e00000;
 
-  --ion-background-color     : #080808;
-  --ion-text-color           : #c8c8c8;
-  --ion-toolbar-background   : #080808;
-  --ion-item-background      : #0f0f0f;
-  --ion-border-color         : #1f1f1f;
-  --ion-font-family          : 'Courier New', 'Lucida Console', monospace;
+  --ion-background-color    : var(--c-bg);
+  --ion-background-color-rgb: 8, 8, 8;
+  --ion-text-color          : var(--c-text);
+  --ion-text-color-rgb      : 228, 228, 228;
+  --ion-toolbar-background  : var(--c-surface);
+  --ion-item-background     : var(--c-surface);
+  --ion-border-color        : var(--c-border);
 }

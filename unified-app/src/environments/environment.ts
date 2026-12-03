@@ -6,8 +6,11 @@ export const environment = {
   apiUrl    : 'http://localhost:3001/darkarchive',
   socketPath: '/darkarchive/socket.io',
   persona   : {
-    appId      : 'darkarchive' as AppId,
-    titleParts : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
+    appId           : 'darkarchive' as AppId,
+    displayName     : 'Dark Archive',
+    inputPlaceholder: 'Query the Dark Archive...',
+    agentPlaceholder: 'Run a DeepScan investigation...',
+    titleParts      : { pre: 'DARK', sep: '///', main: 'ARCHIVE', badge: 'VOID' },
     accentColor: '#cc0000',
     accentDim  : '#8b0000',
     welcomeMessage:
@@ -22,5 +25,6 @@ Use DEEP SCAN for multi-step cross-reference queries across the archive.`,
     defaultUniverse: null,
     universes      : [],
     avatarFallback : 'assets/icon/icon-192.png',
+    darkOnly       : true,
   } as Persona,
 };
