@@ -24,5 +24,6 @@ Use DEEP SCAN for multi-step cross-reference queries across the archive.`,
     defaultUniverse: null,
     universes      : [],
     avatarFallback : 'assets/icon/icon-192.png',
+    darkOnly       : true,
   } as Persona,
 };

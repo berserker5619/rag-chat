@@ -92,6 +92,7 @@ def run_embed(
             cur.execute(f"SELECT COUNT(*) FROM chunks WHERE {' AND '.join(where_parts)}", params)
             row = cur.fetchone()
             remaining = (row[0] if row else 0) or 0
+        conn.commit()
 
         label = f"{persona}:{universe}"
         tracker = ProgressTracker("embed", label, total=remaining, web=web, port=port)
@@ -99,6 +100,7 @@ def run_embed(
             while True:
                 with conn.cursor() as cur:
                     rows = fetch_unembedded(cur, persona_filter, uni_filter, batch_size, failed_ids)
+                conn.commit()
 
                 if not rows:
                     break
@@ -110,6 +112,10 @@ def run_embed(
 
                 try:
                     vectors = embed_batch(texts)
+                    if len(vectors) != len(ids):
+                        raise ValueError(
+                            f"Embedding count mismatch: expected {len(ids)}, got {len(vectors)}"
+                        )
                 except Exception as e:
                     tracker.update(
                         current=f"Batch error: {e}",

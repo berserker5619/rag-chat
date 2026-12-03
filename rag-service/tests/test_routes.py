@@ -72,6 +72,27 @@ def test_persona_health_deep(client, fake_store):
     assert data["reranker"] is True
 
 
+def test_persona_health_deep_requires_internal_token(client, monkeypatch):
+    import server
+
+    monkeypatch.setattr(server, "INTERNAL_API_TOKEN", "deep-secret")
+
+    assert client.get("/omniverse/health/deep").status_code == 401
+    assert (
+        client.get(
+            "/omniverse/health/deep",
+            headers={"X-Internal-Token": "wrong-token"},
+        ).status_code
+        == 401
+    )
+    ok = client.get(
+        "/omniverse/health/deep",
+        headers={"X-Internal-Token": "deep-secret"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["status"] == "ok"
+
+
 # ── Stats & Continuities ──────────────────────────────────────────────────────
 
 
@@ -183,6 +204,22 @@ def test_chat_invalid_universe_returns_422(client):
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"question": "What was Heaven's Gate?"},
+        {"question": "What was Heaven's Gate?", "universe": "all"},
+    ],
+)
+def test_darkarchive_chat_universe_normalization(client, payload):
+    resp = client.post("/darkarchive/chat", json=payload)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["persona"] == "darkarchive"
+    assert data["answer"] == "Primary answer grounded in retrieved evidence."
+    assert len(data["sources"]) >= 1
+
+
 def test_chat_stream_sse(client):
     resp = client.post(
         "/otakuai/chat/stream",
@@ -261,6 +298,45 @@ def test_agent_and_agent_stream(client, fake_llm_clients):
     assert "final_answer" in types
     assert "sources" in types
     assert types[-1] == "done"
+
+
+def test_agent_stream_synthesized_answer_tokens(client, fake_llm_clients):
+    """Exercise /agent/stream when run_agent hits max_searches and streams synthesis tokens."""
+    from tests.conftest import FakeStream
+
+    turn = {"n": 0}
+
+    def synth_handler(**kwargs):
+        if kwargs.get("stream"):
+            return FakeStream(["Synthesized ", "streamed ", "answer."])
+        turn["n"] += 1
+        if turn["n"] == 1:
+            content = "THOUGHT: Look up Luffy.\nACTION: lookup(Monkey D. Luffy)"
+        else:
+            content = "THOUGHT: Also search wiki.\nACTION: search_wiki(Straw Hat Pirates)"
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+        )
+
+    fake_llm_clients.client._custom_handler = synth_handler
+
+    sresp = client.post(
+        "/otakuai/agent/stream",
+        json={"question": "Who is Monkey D. Luffy?", "universe": "onepiece"},
+    )
+    assert sresp.status_code == 200
+    assert sresp.headers["content-type"].startswith("text/event-stream")
+    events = _parse_sse(sresp.text)
+    types = [e["type"] for e in events]
+    assert "action" in types
+    assert "token" in types
+    assert "final_answer" in types
+    assert "sources" in types
+    assert types[-1] == "done"
+    streamed = "".join(e["token"] for e in events if e["type"] == "token")
+    assert streamed == "Synthesized streamed answer."
+    finals = [e for e in events if e["type"] == "final_answer"]
+    assert finals[0]["content"] == "Synthesized streamed answer."
 
 
 # ── Memory CRUD & Cross-Persona Isolation ─────────────────────────────────────

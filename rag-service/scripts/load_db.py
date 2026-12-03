@@ -136,7 +136,7 @@ def load_universe(
                             """
                             INSERT INTO entities (persona, norm_key, display_name, universe, continuity)
                             VALUES (%s, %s, %s, %s, %s)
-                            ON CONFLICT (norm_key, universe, continuity) DO NOTHING
+                            ON CONFLICT (persona, norm_key, universe, continuity) DO NOTHING
                             """,
                             [(k[0], k[1], disp, k[2], k[3]) for k, disp in entity_batch.items()],
                         )

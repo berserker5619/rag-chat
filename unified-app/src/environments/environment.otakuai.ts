@@ -2,7 +2,7 @@ import type { AppId, Persona } from './types';
 
 export const environment = {
   production: false,
-  apiUrl    : 'https://precisely-nearby-foal.ngrok-free.app/otakuai',
+  apiUrl    : 'http://localhost:3001/otakuai',
   socketPath: '/otakuai/socket.io',
   persona   : {
     appId            : 'otakuai' as AppId,

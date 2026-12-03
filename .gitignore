@@ -8,6 +8,7 @@ venv/
 
 # Environment / secrets
 .env
+docker-compose.override.yml
 *.jks
 ngrok.yml
 

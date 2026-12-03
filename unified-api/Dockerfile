@@ -6,6 +6,9 @@ COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 
 COPY src ./src
+RUN chown -R node:node /app
+
+USER node
 
 ENV NODE_ENV=production \
     PORT=3001

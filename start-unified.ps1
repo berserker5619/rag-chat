@@ -35,7 +35,7 @@ function Start-Rag {
 
 function Start-Api {
   $apiDir = Join-Path $root 'unified-api'
-  $cmd    = "`$env:PORT='$apiPort'; `$env:SESSION_SECRET='unified_session_secret_change_me'; Set-Location '$apiDir'; node src/server.js"
+  $cmd    = "`$env:PORT='$apiPort'; `$env:RAG_SERVICE_URL='http://127.0.0.1:$($ragService.port)'; `$env:SESSION_SECRET='unified_session_secret_change_me'; Set-Location '$apiDir'; node src/server.js"
   $proc   = Start-Process powershell -ArgumentList '-NoExit', '-Command', $cmd -PassThru
   Write-Host "  API  PID $($proc.Id)  -> http://localhost:$apiPort  (all personas)" -ForegroundColor Green
 }

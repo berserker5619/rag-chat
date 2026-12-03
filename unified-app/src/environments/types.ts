@@ -22,4 +22,5 @@ export interface Persona {
   defaultUniverse  : string | null;
   universes        : Universe[];
   avatarFallback   : string;
+  darkOnly        ?: boolean;
 }

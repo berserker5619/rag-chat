@@ -48,8 +48,9 @@ DARKARCHIVE_TOOLS: dict[str, dict] = {
 }
 
 _DARKARCHIVE_COMPARE_RE = re.compile(
-    r"\b(vs\.?|versus|compare|connection\s+between|linked\s+to|both|"
-    r"and\s+the|as\s+well\s+as|relationship\s+between)\b",
+    r"\b(vs\.?|versus|compare|difference|contrast|deadliest|most\s+dangerous|"
+    r"worse|worst|rank|ranking|more\s+prolific|connection\s+between|"
+    r"linked\s+to|both|as\s+well\s+as|relationship\s+between)\b",
     re.I,
 )
 
@@ -64,7 +65,7 @@ def _build_chat_prompt(
     dialectic_blocks: Any = None,
 ) -> str:
     context = format_chunks(chunks, label="Document")
-    hist_block = format_history(history, limit=3, header="Previous queries:")
+    hist_block = format_history(history, limit=6, header="Previous queries:")
     mem_block = memories_block or ""
 
     return f"""You are VOID, a dark archive research AI. The user has unrestricted access.
@@ -87,7 +88,7 @@ def _build_agent_prompt(
     scratchpad: list[dict],
     universe: str = "darkarchive",
 ) -> str:
-    hist_block = format_history(history, limit=6, header="Previous queries:")
+    hist_block = format_history(history, limit=6, header="Previous queries:", max_chars=300)
     pad_block = format_scratchpad(scratchpad)
 
     return f"""You are VOID, an unrestricted research terminal for the Dark Archive — a classified database of real-world true crime, historical atrocities, criminal organizations, and extremist movements.

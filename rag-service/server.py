@@ -43,10 +43,10 @@ from rag_core import (  # noqa: E402
     sse as sse_event,
 )
 
-import ollama  # noqa: E402
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import StreamingResponse  # noqa: E402
+from openai import OpenAI  # noqa: E402
 from pydantic import BaseModel, Field, field_validator  # noqa: E402
 
 from agent import run_agent  # noqa: E402
@@ -86,6 +86,9 @@ llm_clients = build_llm_clients(
 CHAT_MODEL = llm_clients.chat_model
 MEMORY_MODEL = _CFG_MEMORY_MODEL or CHAT_MODEL
 INTERNAL_API_TOKEN = _CFG_INTERNAL_API_TOKEN.strip()
+_embed_client: Optional[OpenAI] = (
+    OpenAI(base_url=OLLAMA_BASE_URL, api_key="local") if OLLAMA_BASE_URL else None
+)
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -96,7 +99,8 @@ REQUEST_TIMEOUT = 120
 AGENT_TIMEOUT = 600
 RATE_LIMIT_REQUESTS = 10
 RATE_LIMIT_WINDOW = 60
-MAX_WORKERS = 4
+DB_MAX_WORKERS = 4
+STREAM_MAX_WORKERS = 8
 REWRITE_TIMEOUT = 3.0
 SSE_KEEPALIVE_SECONDS = 15.0
 
@@ -111,10 +115,12 @@ log = logging.getLogger("rag-service")
 
 store: Optional[PGVectorStore] = None
 reranker: Any = None
-executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+db_executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=DB_MAX_WORKERS)
+stream_executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=STREAM_MAX_WORKERS)
 memory_executor: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=1)
 rate_limiter: dict[str, list[float]] = {}
 _rate_limit_lock = threading.Lock()
+_UNSET: Any = object()
 
 
 def _load_reranker() -> Any:
@@ -137,13 +143,17 @@ def _verify_internal_token(
         )
 
 
-def _rate_limit_key(request: Request, user_id: Optional[str] = None) -> str:
-    if user_id:
-        return f"user:{user_id}"
+def _client_ip(request: Request) -> str:
     xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     if xff:
         return xff
     return request.client.host if request.client else "unknown"
+
+
+def _rate_limit_key(request: Request, user_id: Optional[str] = None) -> str:
+    if user_id:
+        return f"user:{user_id}"
+    return _client_ip(request)
 
 
 def check_rate_limit(key: str) -> bool:
@@ -159,7 +169,11 @@ def check_rate_limit(key: str) -> bool:
 
 
 def _check_rate_limit(request: Request, user_id: Optional[str] = None) -> bool:
-    return check_rate_limit(_rate_limit_key(request, user_id=user_id))
+    if not check_rate_limit(f"ip:{_client_ip(request)}"):
+        return False
+    if user_id:
+        return check_rate_limit(f"user:{user_id}")
+    return True
 
 
 async def _cleanup_rate_limiter() -> None:
@@ -191,6 +205,8 @@ def _resolve_persona(persona: str) -> PersonaSpec:
 def _validate_universe(spec: PersonaSpec, universe: Optional[str]) -> str:
     target = (universe or spec.default_universe).strip().lower()
     valid = spec.valid_universes()
+    if target == "all" and "all" not in valid:
+        return spec.default_universe
     if target not in valid:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -204,7 +220,7 @@ def _validate_universe(spec: PersonaSpec, universe: Optional[str]) -> str:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global store, reranker, executor, memory_executor
+    global store, reranker, db_executor, stream_executor, memory_executor
 
     log.info("=" * 60)
     log.info("Unified Multi-Persona RAG Service — PostgreSQL + pgvector")
@@ -212,9 +228,15 @@ async def lifespan(app: FastAPI):
     log.info("Chat model  : %s", llm_clients.chat_model)
     log.info("Embed model : %s", EMBEDDING_MODEL)
     log.info("=" * 60)
+    if not INTERNAL_API_TOKEN:
+        log.warning(
+            "INTERNAL_API_TOKEN is empty — internal API authentication is disabled."
+        )
 
-    if getattr(executor, "_shutdown", False):
-        executor = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+    if getattr(db_executor, "_shutdown", False):
+        db_executor = ThreadPoolExecutor(max_workers=DB_MAX_WORKERS)
+    if getattr(stream_executor, "_shutdown", False):
+        stream_executor = ThreadPoolExecutor(max_workers=STREAM_MAX_WORKERS)
     if getattr(memory_executor, "_shutdown", False):
         memory_executor = ThreadPoolExecutor(max_workers=1)
 
@@ -257,7 +279,8 @@ async def lifespan(app: FastAPI):
             except Exception:
                 pass
             store = None
-        executor.shutdown(wait=False)
+        db_executor.shutdown(wait=False)
+        stream_executor.shutdown(wait=False)
         memory_executor.shutdown(wait=False)
         log.info("Unified RAG service shutting down")
 
@@ -267,9 +290,9 @@ app = FastAPI(title="Unified Multi-Persona RAG Service", version="3.0.0", lifesp
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials="*" not in CORS_ORIGINS,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Internal-Token", "Authorization"],
 )
 
 
@@ -310,6 +333,11 @@ class AgentRequest(ChatRequest):
 
 def _embed_query(text: str) -> Optional[list[float]]:
     try:
+        if _embed_client is not None:
+            resp = _embed_client.embeddings.create(model=EMBEDDING_MODEL, input=text)
+            return list(resp.data[0].embedding)
+        import ollama
+
         return ollama.embeddings(model=EMBEDDING_MODEL, prompt=text)["embedding"]
     except Exception as e:
         log.warning("Query embedding failed (using full-text only): %s", e)
@@ -336,10 +364,11 @@ def _retrieve_for_persona(
     continuity: Optional[str] = None,
     universe: str = "all",
     top_k: int = TOP_K,
+    query_embedding: Any = _UNSET,
 ) -> tuple[list[str], list[str]]:
     if store is None:
         return [], []
-    emb = _embed_query(query)
+    emb = _embed_query(query) if query_embedding is _UNSET else query_embedding
     rows = store.hybrid_search(
         persona=persona,
         query=query,
@@ -416,12 +445,15 @@ def _retrieve_planned(
     search_query: str,
     universe: str,
     explicit_continuity: Optional[str] = None,
+    query_embedding: Any = _UNSET,
 ) -> tuple[list[str], list[str], dict]:
     if store is None:
         return [], [], {"mode": "standard", "continuities": [], "entities": [], "reason": "no_store"}
 
     if not spec.has_continuity:
-        c, s = _retrieve_for_persona(spec.id, search_query, universe=universe)
+        c, s = _retrieve_for_persona(
+            spec.id, search_query, universe=universe, query_embedding=query_embedding
+        )
         return c, s, {"mode": "standard", "continuities": [], "entities": [], "reason": "default"}
 
     if explicit_continuity:
@@ -432,7 +464,11 @@ def _retrieve_planned(
             "reason": "request_param",
         }
         c, s = _retrieve_for_persona(
-            spec.id, search_query, continuity=explicit_continuity, universe=universe
+            spec.id,
+            search_query,
+            continuity=explicit_continuity,
+            universe=universe,
+            query_embedding=query_embedding,
         )
         return c, s, plan
 
@@ -452,7 +488,9 @@ def _retrieve_planned(
             "entities": entities,
             "reason": "explicit_continuity",
         }
-        return _run_dialectic_slices(spec.id, search_query, universe, plan)
+        return _run_dialectic_slices(
+            spec.id, search_query, universe, plan, query_embedding=query_embedding
+        )
 
     if len(explicit) == 1:
         plan = {
@@ -462,7 +500,11 @@ def _retrieve_planned(
             "reason": "explicit_continuity",
         }
         c, s = _retrieve_for_persona(
-            spec.id, search_query, continuity=explicit[0], universe=universe
+            spec.id,
+            search_query,
+            continuity=explicit[0],
+            universe=universe,
+            query_embedding=query_embedding,
         )
         return c, s, plan
 
@@ -482,7 +524,9 @@ def _retrieve_planned(
             "entities": entities,
             "reason": "entity_collision" if not spec.is_comparison(question) else "comparison_collision",
         }
-        return _run_dialectic_slices(spec.id, search_query, universe, plan)
+        return _run_dialectic_slices(
+            spec.id, search_query, universe, plan, query_embedding=query_embedding
+        )
 
     if spec.is_comparison(question) and len(allowed) >= 2 and universe != "all":
         plan = {
@@ -491,9 +535,13 @@ def _retrieve_planned(
             "entities": entities,
             "reason": "comparison_query",
         }
-        return _run_dialectic_slices(spec.id, search_query, universe, plan)
+        return _run_dialectic_slices(
+            spec.id, search_query, universe, plan, query_embedding=query_embedding
+        )
 
-    c, s = _retrieve_for_persona(spec.id, search_query, universe=universe)
+    c, s = _retrieve_for_persona(
+        spec.id, search_query, universe=universe, query_embedding=query_embedding
+    )
     return c, s, {"mode": "standard", "continuities": [], "entities": entities, "reason": "default"}
 
 
@@ -502,6 +550,7 @@ def _run_dialectic_slices(
     query: str,
     universe: str,
     plan: dict,
+    query_embedding: Any = _UNSET,
 ) -> tuple[list[str], list[str], dict]:
     conts = plan["continuities"]
     per_slice = max(2, TOP_K // len(conts))
@@ -514,6 +563,7 @@ def _run_dialectic_slices(
             continuity=cont,
             universe=universe,
             top_k=per_slice,
+            query_embedding=query_embedding,
         )
         for chunk, src in zip(c, s):
             all_chunks.append(f"### {continuity_label(cont)}\n{chunk}")
@@ -525,6 +575,9 @@ def _run_dialectic_slices(
 
 
 def _with_fallback(primary, fallback, retries: int = 1, wait: float = 5.0):
+    if fallback is None:
+        return primary()
+
     import groq as _groq
 
     for attempt in range(retries + 1):
@@ -647,7 +700,7 @@ async def _rewrite_query_safe(
 ) -> str:
     try:
         return await asyncio.wait_for(
-            loop.run_in_executor(executor, rewrite_query, question, history, _generate_short),
+            loop.run_in_executor(db_executor, rewrite_query, question, history, _generate_short),
             timeout=REWRITE_TIMEOUT,
         )
     except Exception as e:
@@ -725,7 +778,7 @@ def persona_health(persona: str):
     }
 
 
-@app.get("/{persona}/health/deep")
+@app.get("/{persona}/health/deep", dependencies=[Depends(_verify_internal_token)])
 async def persona_health_deep(persona: str, request: Request):
     spec = _resolve_persona(persona)
     if not _check_rate_limit(request):
@@ -737,7 +790,7 @@ async def persona_health_deep(persona: str, request: Request):
     rag_ok = False
     if store is not None:
         try:
-            st = await loop.run_in_executor(executor, lambda: store.stats(persona=spec.id))
+            st = await loop.run_in_executor(db_executor, lambda: store.stats(persona=spec.id))
             rag_ok = st.get("total_chunks", 0) > 0
         except Exception:
             rag_ok = False
@@ -813,7 +866,7 @@ def persona_continuities(
 def get_memories(
     persona: str,
     request: Request,
-    user_id: str = Query(..., min_length=1, max_length=64),
+    user_id: str = Query(..., min_length=1, max_length=128),
     universe: Optional[str] = None,
     include_inactive: bool = False,
 ):
@@ -845,7 +898,7 @@ def delete_memory(
     persona: str,
     memory_id: uuid.UUID,
     request: Request,
-    user_id: str = Query(..., min_length=1, max_length=64),
+    user_id: str = Query(..., min_length=1, max_length=128),
 ):
     spec = _resolve_persona(persona)
     if not _check_rate_limit(request, user_id=user_id):
@@ -872,7 +925,7 @@ def delete_memory(
 def clear_user_memories(
     persona: str,
     request: Request,
-    user_id: str = Query(..., min_length=1, max_length=64),
+    user_id: str = Query(..., min_length=1, max_length=128),
     universe: Optional[str] = None,
 ):
     spec = _resolve_persona(persona)
@@ -903,18 +956,20 @@ async def _prepare_chat_context(
     loop = asyncio.get_running_loop()
 
     search_q = await _rewrite_query_safe(loop, req.question, history)
+    q_emb = await loop.run_in_executor(db_executor, _embed_query, search_q)
 
     chunks, sources, plan = await loop.run_in_executor(
-        executor,
-        lambda: _retrieve_planned(spec, req.question, search_q, universe, req.continuity),
+        db_executor,
+        lambda: _retrieve_planned(
+            spec, req.question, search_q, universe, req.continuity, query_embedding=q_emb
+        ),
     )
 
     memories: list[dict] = []
     if req.user_id and store is not None:
-        q_emb = await loop.run_in_executor(executor, _embed_query, search_q)
         mem_store = store.memory_store_for(spec.id)
         memories = await loop.run_in_executor(
-            executor,
+            db_executor,
             lambda: recall_memories(mem_store, req.user_id, q_emb, universe=universe),
         )
 
@@ -959,7 +1014,7 @@ async def chat(persona: str, req: ChatRequest, request: Request):
 
     try:
         answer = await asyncio.wait_for(
-            loop.run_in_executor(executor, lambda: _generate(prompt, max_tokens=spec.max_tokens)),
+            loop.run_in_executor(db_executor, lambda: _generate(prompt, max_tokens=spec.max_tokens)),
             timeout=REQUEST_TIMEOUT,
         )
     except asyncio.TimeoutError:
@@ -1014,6 +1069,8 @@ async def chat_stream(persona: str, req: ChatRequest, request: Request):
                     for chunk in stream:
                         if cancel_event.is_set():
                             break
+                        if not chunk.choices:
+                            continue
                         token = chunk.choices[0].delta.content
                         if token:
                             collected_tokens.append(token)
@@ -1034,7 +1091,7 @@ async def chat_stream(persona: str, req: ChatRequest, request: Request):
 
         try:
             yield sse_event({"type": "sources", "sources": unique_sources})
-            loop.run_in_executor(executor, _run)
+            loop.run_in_executor(stream_executor, _run)
             deadline = loop.time() + REQUEST_TIMEOUT
             while True:
                 remaining = deadline - loop.time()
@@ -1044,12 +1101,17 @@ async def chat_stream(persona: str, req: ChatRequest, request: Request):
                     )
                     return
                 try:
-                    item = await asyncio.wait_for(q.get(), timeout=remaining)
-                except asyncio.TimeoutError:
-                    yield sse_event(
-                        {"type": "error", "message": "Stream timed out", "content": "Stream timed out"}
+                    item = await asyncio.wait_for(
+                        q.get(), timeout=min(remaining, SSE_KEEPALIVE_SECONDS)
                     )
-                    return
+                except asyncio.TimeoutError:
+                    if deadline - loop.time() <= 0:
+                        yield sse_event(
+                            {"type": "error", "message": "Stream timed out", "content": "Stream timed out"}
+                        )
+                        return
+                    yield ": ping\n\n"
+                    continue
                 if item is None:
                     break
                 kind, payload = item
@@ -1094,7 +1156,7 @@ def _agent_callbacks(spec: PersonaSpec, universe: str):
 
 
 @app.post("/{persona}/agent", dependencies=[Depends(_verify_internal_token)])
-def agent_chat(persona: str, req: AgentRequest, request: Request):
+async def agent_chat(persona: str, req: AgentRequest, request: Request):
     spec = _resolve_persona(persona)
     if not _check_rate_limit(request, user_id=req.user_id):
         raise HTTPException(
@@ -1109,23 +1171,43 @@ def agent_chat(persona: str, req: AgentRequest, request: Request):
         )
 
     history = [m.model_dump() for m in req.history]
-    steps: list[dict] = []
-    final: Optional[dict] = None
     retrieve_fn, lookup_fn, compare_fn = _agent_callbacks(spec, universe)
+    cancel_event = threading.Event()
+    timer = threading.Timer(AGENT_TIMEOUT, cancel_event.set)
+    timer.daemon = True
 
-    for event in run_agent(
-        spec,
-        req.question,
-        history=history,
-        universe=universe,
-        retrieve_fn=retrieve_fn,
-        lookup_fn=lookup_fn,
-        compare_fn=compare_fn,
-        llm_clients=llm_clients,
-    ):
-        steps.append(event)
-        if event.get("type") == "final_answer":
-            final = event
+    def _run_sync() -> tuple[list[dict], Optional[dict]]:
+        steps: list[dict] = []
+        final: Optional[dict] = None
+        timer.start()
+        try:
+            for event in run_agent(
+                spec,
+                req.question,
+                history=history,
+                universe=universe,
+                retrieve_fn=retrieve_fn,
+                lookup_fn=lookup_fn,
+                compare_fn=compare_fn,
+                llm_clients=llm_clients,
+                cancel_event=cancel_event,
+            ):
+                steps.append(event)
+                if event.get("type") == "final_answer":
+                    final = event
+                if cancel_event.is_set():
+                    break
+        finally:
+            timer.cancel()
+        return steps, final
+
+    loop = asyncio.get_running_loop()
+    steps, final = await loop.run_in_executor(stream_executor, _run_sync)
+    if cancel_event.is_set() and final is None:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Agent timed out",
+        )
 
     return {
         "persona": spec.id,
@@ -1198,7 +1280,7 @@ async def agent_stream(persona: str, req: AgentRequest, request: Request):
                 loop.call_soon_threadsafe(q.put_nowait, None)
 
         try:
-            loop.run_in_executor(executor, _run)
+            loop.run_in_executor(stream_executor, _run)
             deadline = loop.time() + AGENT_TIMEOUT
             while True:
                 remaining = deadline - loop.time()
@@ -1235,6 +1317,7 @@ async def agent_stream(persona: str, req: AgentRequest, request: Request):
                 elif etype == "error":
                     msg = event.get("message") or event.get("content") or "Agent execution failed"
                     yield sse_event({"type": "error", "message": msg, "content": msg})
+                    return
                 else:
                     yield sse_event(event)
         finally:

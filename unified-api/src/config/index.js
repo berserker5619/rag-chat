@@ -14,13 +14,13 @@ const configs = {
   darkarchive: {
     ...shared,
     dbName      : process.env.DARKARCHIVE_MONGO_DB || 'foundation',
-    ragUrl      : process.env.FOUNDATION_RAG_URL || process.env.DARKARCHIVE_RAG_URL || `${RAG_SERVICE_URL}/darkarchive`,
+    ragUrl      : process.env.DARKARCHIVE_RAG_URL || process.env.FOUNDATION_RAG_URL || `${RAG_SERVICE_URL}/darkarchive`,
     hasUniverses: false,
   },
   otakuai: {
     ...shared,
     dbName      : process.env.OTAKUAI_MONGO_DB || 'otakuai',
-    ragUrl      : process.env.ONEPIECE_RAG_URL || process.env.OTAKUAI_RAG_URL || `${RAG_SERVICE_URL}/otakuai`,
+    ragUrl      : process.env.OTAKUAI_RAG_URL || process.env.ONEPIECE_RAG_URL || `${RAG_SERVICE_URL}/otakuai`,
     hasUniverses: true,
     universes   : ['all', 'onepiece', 'naruto', 'bleach', 'aot', 'tokyoghoul', 'deathnote'],
   },

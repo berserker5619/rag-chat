@@ -125,7 +125,7 @@ def _build_agent_prompt(
     universe: str = "all",
 ) -> str:
     subject = _universe_display(universe)
-    hist_block = format_history(history, limit=8, header="Previous conversation:")
+    hist_block = format_history(history, limit=8, header="Previous conversation:", max_chars=300)
     pad_block = format_scratchpad(scratchpad)
 
     return f"""You are OtakuAI, a research assistant for {subject}.
@@ -193,6 +193,12 @@ def _is_comparison(question: str) -> bool:
     return bool(_OTAKUAI_COMPARE_RE.search(question))
 
 
+def _max_searches(question: str, universe: str = "all") -> int:
+    if _is_comparison(question):
+        return 6 if universe == "all" else 4
+    return 2
+
+
 OTAKUAI_PERSONA = PersonaSpec(
     id="otakuai",
     name="OtakuAI",
@@ -207,4 +213,5 @@ OTAKUAI_PERSONA = PersonaSpec(
     _synthesis_prompt_fn=_build_synthesis_prompt,
     _detect_continuity_fn=None,
     _is_comparison_fn=_is_comparison,
+    max_searches_fn=_max_searches,
 )

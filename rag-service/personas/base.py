@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 
-def format_history(history: list[Any] | None, limit: int = 4, header: str = "Recent conversation:") -> str:
+def format_history(
+    history: list[Any] | None,
+    limit: int = 4,
+    header: str = "Recent conversation:",
+    max_chars: int | None = None,
+) -> str:
     """Format chat history items (dicts or Pydantic models with .role/.content)."""
     if not history:
         return ""
@@ -21,6 +26,8 @@ def format_history(history: list[Any] | None, limit: int = 4, header: str = "Rec
             role = getattr(msg, "role", "user")
             content = getattr(msg, "content", "")
         if content:
+            if max_chars is not None and role == "assistant" and len(content) > max_chars:
+                content = content[:max_chars].rstrip() + "..."
             lines.append(f"{role}: {content}")
     if not lines:
         return ""
@@ -105,6 +112,7 @@ class PersonaSpec:
     _synthesis_prompt_fn: Callable[..., str]
     _detect_continuity_fn: Callable[[str], str | None] | None = None
     _is_comparison_fn: Callable[[str], bool] | None = None
+    max_searches_fn: Callable[[str, str], int] | None = None
 
     def build_chat_prompt(
         self,
@@ -163,6 +171,11 @@ class PersonaSpec:
         if self._is_comparison_fn is None:
             return False
         return self._is_comparison_fn(question)
+
+    def max_searches(self, question: str, universe: str = "all") -> int:
+        if self.max_searches_fn is not None:
+            return self.max_searches_fn(question, universe)
+        return 4 if self.is_comparison(question) else 2
 
     def valid_universes(self) -> set[str]:
         vals = set(self.universes.keys())

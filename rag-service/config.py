@@ -11,9 +11,8 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-EMBEDDING_MODEL = "nomic-embed-text"
+EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text")
 CHAT_MODEL      = os.environ.get("CHAT_MODEL", "openai/gpt-oss-120b")
-MEMORY_MODEL    = os.environ.get("MEMORY_MODEL", CHAT_MODEL)
 GROQ_API_KEY    = os.environ.get("GROQ_API_KEY", "")
 
 def resolve_llm_backend(env: dict[str, str] | None = None) -> str:
@@ -29,6 +28,9 @@ USE_GROQ          = resolve_llm_backend() == "groq"
 LLM_BACKEND       = resolve_llm_backend()
 OLLAMA_BASE_URL   = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_CHAT_MODEL = os.environ.get("OLLAMA_CHAT_MODEL", "llama3.2:3b")
+MEMORY_MODEL      = os.environ.get("MEMORY_MODEL", "").strip() or (
+    CHAT_MODEL if USE_GROQ else OLLAMA_CHAT_MODEL
+)
 
 if "DATABASE_URL" not in os.environ:
     logger.warning(

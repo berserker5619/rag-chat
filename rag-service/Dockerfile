@@ -16,6 +16,12 @@ RUN pip install --no-cache-dir -r /app/rag-service/requirements.txt
 COPY rag-core /app/rag-core
 COPY rag-service /app/rag-service
 
+RUN useradd --create-home --shell /bin/bash appuser \
+    && mkdir -p /cache/huggingface \
+    && chown -R appuser:appuser /app /cache
+
+USER appuser
+
 WORKDIR /app/rag-service
 EXPOSE 8000
 

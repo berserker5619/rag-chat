@@ -8,6 +8,7 @@ by `persona` so OtakuAI, Dark Archive, and Omniverse never bleed across apps.
 
 import os
 import re
+import threading
 import time
 from typing import Optional
 
@@ -138,6 +139,7 @@ class PGVectorStore:
         self._max_size = max_size
         self._stats_cache: dict[str, tuple[float, dict]] = {}
         self._stats_cache_ttl: float = 60.0
+        self._stats_lock = threading.Lock()
 
     def open(self) -> None:
         if self._pool is not None:
@@ -164,7 +166,8 @@ class PGVectorStore:
         if self._pool is not None:
             self._pool.close()
             self._pool = None
-        self._stats_cache.clear()
+        with self._stats_lock:
+            self._stats_cache.clear()
 
     @property
     def is_open(self) -> bool:
@@ -177,6 +180,7 @@ class PGVectorStore:
             sql = f.read()
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
+                cur.execute("SELECT pg_advisory_xact_lock(72491023)")
                 cur.execute(sql)
             conn.commit()
 
@@ -473,10 +477,11 @@ class PGVectorStore:
 
         cache_key = persona or "__all__"
         now = time.monotonic()
-        if not force_refresh and cache_key in self._stats_cache:
-            cached_ts, cached_val = self._stats_cache[cache_key]
-            if (now - cached_ts) < self._stats_cache_ttl:
-                return cached_val
+        if not force_refresh:
+            with self._stats_lock:
+                cached = self._stats_cache.get(cache_key)
+            if cached is not None and (now - cached[0]) < self._stats_cache_ttl:
+                return cached[1]
 
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
@@ -568,7 +573,8 @@ class PGVectorStore:
                 "colliding_entities": colliding_ents,
             },
         }
-        self._stats_cache[cache_key] = (time.monotonic(), result)
+        with self._stats_lock:
+            self._stats_cache[cache_key] = (time.monotonic(), result)
         return result
 
     # ── Bi-Temporal Long-Term User Memory (persona-scoped, timeout=2.0) ───────
@@ -592,6 +598,14 @@ class PGVectorStore:
         with self._pool.connection(timeout=2.0) as conn:
             with conn.cursor() as cur:
                 if query_embedding is not None:
+                    try:
+                        cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+                    except Exception:
+                        conn.rollback()
+                    try:
+                        cur.execute("SET LOCAL hnsw.ef_search = 100")
+                    except Exception:
+                        conn.rollback()
                     cur.execute(
                         """
                         SELECT id::text, universe, memory_type, content, importance,

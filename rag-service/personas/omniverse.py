@@ -181,7 +181,7 @@ def _build_agent_prompt(
     universe: str = "all",
 ) -> str:
     scope = _universe_scope(universe)
-    hist_block = format_history(history, limit=4, header="Conversation history:")
+    hist_block = format_history(history, limit=4, header="Conversation history:", max_chars=300)
     pad_block = format_scratchpad(scratchpad)
 
     return f"""You are Omniverse, a comprehensive encyclopedia & research AI covering {scope} — characters, storylines, comics, movies, teams, locations, powers, ships, and lore.

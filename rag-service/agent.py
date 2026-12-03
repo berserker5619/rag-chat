@@ -25,12 +25,6 @@ _SEARCH_TOOLS  = {"search_wiki", "search_archive"}
 _COMPARE_TOOLS = {"compare_continuities"}
 
 
-def _max_searches(spec: PersonaSpec, question: str) -> int:
-    if spec.is_comparison(question):
-        return 4
-    return 2
-
-
 def _split_continuity(text: str, allowed: tuple[str, ...] | None = None) -> tuple[str, str | None]:
     """Split optional `| <continuity>` suffix from a tool input string."""
     if "|" in text:
@@ -267,13 +261,23 @@ def _llm_stream(
     )
     tokens: list[str] = []
     if stream is not None:
-        for chunk in stream:
-            if cancel_event is not None and cancel_event.is_set():
-                break
-            token = chunk.choices[0].delta.content
-            if token:
-                tokens.append(token)
-                yield {"type": "answer_token", "token": token}
+        try:
+            for chunk in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                if not chunk.choices:
+                    continue
+                token = chunk.choices[0].delta.content
+                if token:
+                    tokens.append(token)
+                    yield {"type": "answer_token", "token": token}
+        finally:
+            close_fn = getattr(stream, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
     return tokens
 
 
@@ -295,7 +299,7 @@ def _parse(text: str) -> dict:
         result["final_answer"] = final.group(1).strip()
         return result
 
-    action_paren = re.search(r"ACTION\s*:\s*(\w+)\s*\((.+?)\)", text, re.S | re.I)
+    action_paren = re.search(r"ACTION\s*:\s*(\w+)\s*\(([^\n]+)\)", text, re.I)
     if action_paren:
         result["tool"]  = action_paren.group(1).strip()
         result["input"] = action_paren.group(2).strip().strip("'\"")
@@ -330,7 +334,8 @@ def run_agent(
     all_sources: list[str] = []
     seen_calls: set[tuple[str, str]] = set()
     searches = 0
-    max_searches = _max_searches(spec, question)
+    nudges = 0
+    max_searches = spec.max_searches(question, universe)
 
     for _ in range(MAX_STEPS):
         if cancel_event is not None and cancel_event.is_set():
@@ -355,13 +360,24 @@ def run_agent(
             scratchpad.append(step)
             yield step
 
-        if "final_answer" in parsed and searches > 0:
-            yield {
-                "type"   : "final_answer",
-                "content": parsed["final_answer"],
-                "sources": list(dict.fromkeys(all_sources))[:6],
-            }
-            return
+        if "final_answer" in parsed:
+            if searches > 0:
+                yield {
+                    "type"   : "final_answer",
+                    "content": parsed["final_answer"],
+                    "sources": list(dict.fromkeys(all_sources))[:6],
+                }
+                return
+            if nudges < 2:
+                nudges += 1
+                scratchpad.append(
+                    {
+                        "type"   : "observation",
+                        "content": "System: You must call at least one tool before giving FINAL_ANSWER.",
+                    }
+                )
+                continue
+            break
 
         if "tool" not in parsed:
             break
@@ -380,14 +396,18 @@ def run_agent(
         if cancel_event is not None and cancel_event.is_set():
             return
 
-        obs = call_tool(
-            spec,
-            tool_name,
-            tool_input,
-            retrieve_fn=retrieve_fn,
-            lookup_fn=lookup_fn,
-            compare_fn=compare_fn,
-        )
+        try:
+            obs = call_tool(
+                spec,
+                tool_name,
+                tool_input,
+                retrieve_fn=retrieve_fn,
+                lookup_fn=lookup_fn,
+                compare_fn=compare_fn,
+            )
+        except Exception as e:
+            log.error("Tool '%s' failed for input %r: %s", tool_name, tool_input, e)
+            obs = {"text": f"Tool error: {e}", "sources": []}
         searches += 1
         all_sources.extend(obs.get("sources", []))
 

@@ -55,13 +55,12 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
   agentMode      = false;
   serverOffline  = false;
   showScrollFab  = false;
-  showRecent     = false;
   tipsExpanded   = true;
   chunkCount     = 0;
   sourcesHidden  = false;
   bookmarkedIds  = new Set<string>();
   expandedSteps  = new Set<string>();
-  selectedUniverse = this.persona.defaultUniverse || 'all';
+  selectedUniverse: string | null = this.persona.defaultUniverse ?? null;
 
   private subs: Subscription[] = [];
 
@@ -160,8 +159,6 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this.send(); }
   }
 
-  onBlur() { setTimeout(() => { this.showRecent = false; }, 200); }
-
   send() {
     const q = this.question.trim();
     if (!q || this.loading) return;
@@ -172,14 +169,13 @@ export class HomePage implements OnInit, OnDestroy, AfterViewInit {
       this.chatService.sendMessage(q);
     }
     this.question     = '';
-    this.showRecent   = false;
     this.tipsExpanded = false;
     setTimeout(() => this.scrollToBottom(), 100);
   }
 
   askChip(chip: string) { this.question = chip; this.send(); }
 
-  useRecent(r: string) { this.question = r; this.showRecent = false; this.inputField.setFocus(); }
+  useRecent(r: string) { this.question = r; this.inputField.setFocus(); }
 
   // ── Agent mode ─────────────────────────────────────────────────────────────
 

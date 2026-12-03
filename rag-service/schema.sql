@@ -25,10 +25,29 @@ CREATE TABLE IF NOT EXISTS entities (
     display_name TEXT NOT NULL,
     universe     TEXT NOT NULL,
     continuity   TEXT NOT NULL,
-    PRIMARY KEY (norm_key, universe, continuity)
+    PRIMARY KEY (persona, norm_key, universe, continuity)
 );
 
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS persona TEXT NOT NULL DEFAULT 'omniverse';
+
+DO $$
+DECLARE
+    pk_name text;
+    pk_def  text;
+BEGIN
+    SELECT c.conname, pg_get_constraintdef(c.oid)
+    INTO pk_name, pk_def
+    FROM pg_constraint c
+    WHERE c.conrelid = 'entities'::regclass
+      AND c.contype = 'p';
+
+    IF pk_name IS NOT NULL AND pk_def <> 'PRIMARY KEY (persona, norm_key, universe, continuity)' THEN
+        EXECUTE format('ALTER TABLE entities DROP CONSTRAINT %I', pk_name);
+        ALTER TABLE entities ADD PRIMARY KEY (persona, norm_key, universe, continuity);
+    ELSIF pk_name IS NULL THEN
+        ALTER TABLE entities ADD PRIMARY KEY (persona, norm_key, universe, continuity);
+    END IF;
+END $$;
 
 -- Existing Omniverse indexes (preserved)
 CREATE INDEX IF NOT EXISTS idx_chunks_uni_cont ON chunks (universe, continuity);

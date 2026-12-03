@@ -9,7 +9,7 @@
     </ion-title>
 
     <ion-buttons slot="end">
-      <ion-button (click)="themeService.toggle()" fill="clear">
+      <ion-button *ngIf="!persona.darkOnly" (click)="themeService.toggle()" fill="clear">
         <ion-icon
           [name]="themeService.isDark ? 'sunny-outline' : 'moon-outline'"
           [class.icon-sun]="themeService.isDark"
@@ -236,7 +236,7 @@
 
             <!-- Message actions -->
             <div *ngIf="msg.content && !msg.streaming" class="message-actions">
-              <span class="actions-hint">Tap a source to copy</span>
+              <span *ngIf="msg.sources?.length && !sourcesHidden" class="actions-hint">Tap a source to copy</span>
               <div class="actions-buttons">
                 <ion-button fill="clear" size="small" (click)="toggleBookmark(msg)" aria-label="Bookmark">
                   <ion-icon slot="icon-only"
@@ -279,8 +279,6 @@
         [autoGrow]="true"
         [maxlength]="500"
         (keydown)="onKeyDown($event)"
-        (focus)="showRecent = true"
-        (blur)="onBlur()"
         [disabled]="loading"
         class="chat-input">
       </ion-textarea>
