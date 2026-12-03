@@ -1,246 +1,171 @@
-# OtakuAI + Dark Archive
+# Unified RAG Chat — Omniverse · OtakuAI · Dark Archive
 
-Two AI chat apps sharing a single codebase, single API server, and single ngrok tunnel. Persona is selected by URL path prefix and Angular build configuration.
+Three AI encyclopedia & lore chat apps sharing **one** multi-persona FastAPI RAG engine (`rag-service`), **one** PostgreSQL 16 + `pgvector` database (1,076,815 embedded chunks), **one** Express/Socket.IO gateway (`unified-api`), **one** canonical Ionic Angular frontend (`unified-app`), and a single **Docker Compose** stack.
 
-| | OtakuAI | Dark Archive |
-|---|---|---|
-| Theme | Anime (6 universes + All) | True crime / dark history |
-| Package | `com.otakuai.app` | `com.darkarchive.app` |
-| RAG | onepiece-rag :8000 | foundation-rag :8001 |
-
----
-
-## What it does
-
-**Chat mode** — pick a universe (or All), ask any question, get an answer grounded in wiki content.
-
-**Agent mode** — watch the AI reason step by step: it decides what to search, searches the wiki, reads the results, and builds its answer live on screen.
-
-**Also** — source citations under every answer, bookmarks, copy/clear-chat, suggested-query chips, and accounts that sync history across devices.
-
-```
-User: If L, Kisuke Urahara, and Shikamaru teamed up, could they outsmart Light Yagami?
-
-THOUGHT: I need to look up each character's abilities and intelligence.
-ACTION: lookup → L
-OBSERVATION: L is the world's greatest detective...
-ACTION: lookup → Light Yagami
-OBSERVATION: Light has the Death Note and near-perfect planning...
-FINAL ANSWER: Together they could — L's deduction + Urahara's foresight...
-```
+| | Omniverse | OtakuAI | Dark Archive |
+|---|---|---|---|
+| **Domain** | Star Wars · Marvel · DC (continuity-aware) | Anime & Manga (6 universes + All) | True crime, SCP & dark history |
+| **Web (Docker)** | `http://localhost:8102` | `http://localhost:8101` | `http://localhost:8100` |
+| **API Prefix** | `/omniverse` | `/otakuai` | `/darkarchive` |
+| **Package ID** | `com.omniverse.app` | `com.otakuai.app` | `com.darkarchive.app` |
+| **Chunks** | 468,895 | 140,050 | 467,870 |
 
 ---
 
-## OtakuAI — Universes
+## Features
 
-| Anime | Chunks | Wiki |
-|---|---|---|
-| One Piece | 67,328 | onepiece.fandom.com |
-| Naruto | 26,477 | naruto.fandom.com |
-| Bleach | 23,119 | bleach.fandom.com |
-| Attack on Titan | 12,134 | attackontitan.fandom.com |
-| Tokyo Ghoul | 6,537 | tokyoghoul.fandom.com |
-| Death Note | 4,455 | deathnote.fandom.com |
-| **Total** | **140,050** | |
+- **Chat Mode** — hybrid vector + full-text (`pgvector` HNSW + Postgres GIN `tsvector` → RRF → CrossEncoder reranking) grounded in 1M+ wiki chunks.
+- **Agent Mode (ReAct)** — multi-step reasoning (`lookup`, `search_wiki`, `compare_continuities`) streamed live via SSE & Socket.IO.
+- **Continuity Awareness (Omniverse)** — detects cross-timeline entities (Star Wars Canon vs Legends, Marvel Earth-616 vs MCU vs Ultimate, DC Prime Earth vs Elseworlds) and keeps continuities separated.
+- **3-Tier Context Memory Engine (`rag-core`)** — persona-scoped bi-temporal `user_memories` in `pgvector` with contextual query rewriting, composite similarity + recency + importance recall, Mem0-style `ADD/UPDATE/DELETE/NOOP` reconciliation, and `/memories` CRUD endpoints.
+- **Full-Width Editorial UI** — single shared `HomePage` styled per persona via CSS themes (`variables.omniverse.scss`, `variables.otakuai.scss`, `variables.scss`), rich markdown rendering (tables, headings, blockquotes, code blocks) with `SecurityContext.HTML` XSS sanitization, source citations, bookmarks, and cross-device accounts.
+- **Local-First or Cloud LLM (`USE_GROQ` flag)** — run 100% locally via **Docker Model Runner** (`USE_GROQ=false`) or use **Groq API** (`USE_GROQ=true`) with automatic local fallback.
+
+---
+
+## Knowledge Base (1,076,815 Chunks in PostgreSQL + `pgvector`)
+
+| Persona | Universe | Chunks |
+|---|---|---:|
+| **Omniverse** | Marvel (`earth-616`, `mcu`, `ultimate`) | 198,775 |
+| **Omniverse** | Star Wars (`canon`, `legends`) | 197,989 |
+| **Omniverse** | DC (`prime-earth`, `elseworlds`) | 72,131 |
+| **OtakuAI** | One Piece | 67,328 |
+| **OtakuAI** | Naruto | 26,477 |
+| **OtakuAI** | Bleach | 23,119 |
+| **OtakuAI** | Attack on Titan | 12,134 |
+| **OtakuAI** | Tokyo Ghoul | 6,537 |
+| **OtakuAI** | Death Note | 4,455 |
+| **Dark Archive** | SCP · True Crime · History · Cults | 467,870 |
+| **Total** | | **1,076,815** |
 
 ---
 
 ## Stack
 
-| Layer | Tech |
+| Layer | Technology |
 |---|---|
-| LLM | Llama 3.3 70B via Groq API (default) — or a local Ollama model via `LLM_BACKEND=ollama` |
-| Embeddings | nomic-embed-text via Ollama (local) |
-| Vector DB | ChromaDB — one collection per universe |
-| Keyword search | BM25 (rank-bm25) per universe |
-| Reranker | cross-encoder/ms-marco-MiniLM-L-6-v2 |
-| Retrieval | Hybrid: vector + BM25 → RRF → reranking |
-| Agent | ReAct loop — `lookup(name)`, `search_wiki(query)` |
-| API | Express :3001 — persona-routed, single process |
-| Realtime | Socket.IO (two paths: `/otakuai/socket.io`, `/darkarchive/socket.io`) |
-| Auth | express-session + connect-mongo + bcrypt |
-| Database | MongoDB (two DBs, two Mongoose connections) |
-| Frontend | Ionic Angular + Capacitor (one project, two build configs) |
-| Tunnel | ngrok fixed domain |
+| **LLM (Local)** | Docker Model Runner (`ai/llama3.2` via OpenAI-compatible `/v1/chat/completions`) when `USE_GROQ=false` |
+| **LLM (Cloud)** | Groq API (`openai/gpt-oss-120b`) with automatic local fallback when `USE_GROQ=true` |
+| **Embeddings** | `hf.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0` (768-dim) via Docker Model Runner |
+| **Vector + FTS DB** | PostgreSQL 16 + `pgvector` (HNSW + GIN `tsvector`, persona-scoped `chunks`, `entities`, `user_memories`) |
+| **Reranker** | `cross-encoder/ms-marco-MiniLM-L-6-v2` (1 shared instance across all personas) |
+| **RAG Backend** | `rag-service` — single FastAPI app (`:8000`) serving `/{persona}/*` |
+| **Shared Python Core** | `rag-core` — LLM clients, 3-tier memory engine, SSE, text utilities |
+| **API Gateway** | `unified-api` — Express + Socket.IO (`:3001`), MongoDB 7 auth/sessions/bookmarks, `X-Internal-Token` |
+| **Frontend** | `unified-app` — Ionic Angular + Capacitor (1 canonical `HomePage`, 3 CSS themes, non-root Nginx in Docker) |
 
 ---
 
 ## Architecture
 
+```text
+  unified-web (Nginx — non-root)
+  ├─ :8100  Dark Archive
+  ├─ :8101  OtakuAI
+  └─ :8102  Omniverse
+             │
+             ▼ HTTP / Socket.IO (:3001)
+  unified-api (Express + Socket.IO — non-root)
+  /:persona(omniverse|otakuai|darkarchive)
+  ├─ MongoDB 7 (rag-mongo — auth, sessions, bookmarks)
+  └─ X-Internal-Token ──▶ rag-service (FastAPI :8000 — non-root)
+                          ├─ personas/: omniverse | otakuai | darkarchive
+                          ├─ 1x shared CrossEncoder + generic ReAct agent
+                          ├─ PostgreSQL 16 + pgvector (chunks, entities, user_memories)
+                          └─ LLM + Embeddings:
+                             • USE_GROQ=false ──▶ Docker Model Runner (100% local)
+                             • USE_GROQ=true  ──▶ Groq API + Docker Model Runner fallback
 ```
-  OtakuAI APK                     Dark Archive APK
-  com.otakuai.app                  com.darkarchive.app
-  Ionic + Capacitor                Ionic + Capacitor
-  Universe tabs (7 tabs)           Single chat mode
-  apiUrl: .../otakuai              apiUrl: .../darkarchive
-  socketPath: /otakuai/socket.io   socketPath: /darkarchive/socket.io
-       |                                 |
-       +----------------+----------------+
-                        | HTTPS
-                        v
-           ngrok  precisely-nearby-foal.ngrok-free.app
-                        |
-                        | HTTP localhost:3001
-                        v
-                  unified-api  (Express :3001)
-                  /:persona(otakuai|darkarchive)
-                  - injects req.appId, req.appConfig
-                  - injects req.User, req.ChatSession, req.rag
-                  - REST: /auth/*, /chat, /health
-                  - Socket.IO: /otakuai/socket.io
-                               /darkarchive/socket.io
-                  - OtakuAI: LRU cache + request queue
-                        |
-        +---------------+---------------+
-        |               |               |
-        v               v               v
-onepiece-rag      foundation-rag      MongoDB
-FastAPI :8000      FastAPI :8001       - otakuai db
-6-universe anime   Dark Archive        - foundation db
-RAG + ReAct        RAG + ReAct         - unified_sessions db
-agent              agent
-```
-
-## Dark Archive — Knowledge Base
-
-| Source | Wiki | Chunk size |
-|---|---|---|
-| SCP Foundation | scp-wiki.wikidot.com | 300 words |
-| True Crime | Wikipedia | 350 words |
-| Historical Atrocities | Wikipedia | 350 words |
-| Criminal Organizations | Wikipedia | 350 words |
-| Cults & Extremism | Wikipedia | 350 words |
-
-Single ChromaDB collection (`darkarchive`). Same hybrid retrieval as OtakuAI: BM25 + vector → RRF → CrossEncoder reranker.
-
----
-
-See [architecture.md](architecture.md) for full detail on middleware chain, socket init, dual Mongoose connections, and Android dual-APK build.
 
 ---
 
 ## Project Structure
 
-```
-unified-api/        Express :3001 — persona routing, auth, Socket.IO, RAG proxy
-unified-app/        Ionic Angular app + Android project (both personas)
-onepiece-rag/       FastAPI :8000 — OtakuAI RAG + ReAct agent
-foundation-rag/     FastAPI :8001 — Dark Archive RAG + ReAct agent
-start-unified.ps1   Start services for one or both personas
-build-apk.ps1       Local APK build + sign
-architecture.md     Full architecture reference
-devlog.md           Chronological dev log
-```
-
----
-
-## Setup
-
-### Prerequisites
-
-- Python 3.10+
-- Node.js 22+
-- MongoDB (local)
-- Ollama with `nomic-embed-text` pulled
-- Groq API key — [console.groq.com](https://console.groq.com) (free tier)
-- Android Studio (local APK builds only)
-- ngrok account + fixed domain
-
-### 1. RAG servers
-
-```bash
-# OtakuAI
-cd onepiece-rag
-pip install -r requirements.txt
-echo "GROQ_API_KEY=your_key" > .env
-uvicorn server:app --host 0.0.0.0 --port 8000
-
-# Dark Archive
-cd foundation-rag
-pip install -r requirements.txt
-echo "GROQ_API_KEY=your_key" > .env
-uvicorn server:app --host 0.0.0.0 --port 8001
-```
-
-**Run the LLM locally (optional, no Groq rate limits):** set `LLM_BACKEND=ollama` before starting a RAG server. Embeddings always run locally; this also swaps the chat model to Ollama (the OpenAI-compatible endpoint, no code changes).
-
-```powershell
-$env:LLM_BACKEND='ollama'; $env:OLLAMA_CHAT_MODEL='llama3.2:3b'
-python -m uvicorn server:app --host 0.0.0.0 --port 8000
-```
-
-Verify with `curl /health` → `"chat_model":"llama3.2:3b"`. Both `onepiece-rag` and `foundation-rag` support the flag. Unset it (or `=groq`) to revert to Groq.
-
-First run only — scrape and index:
-
-```bash
-# OtakuAI universes
-python scrape_wiki.py --anime onepiece
-python build_index_anime.py --anime onepiece
-# repeat for naruto, bleach, aot, tokyoghoul, deathnote
-
-# Dark Archive
-python scrape_wiki.py
-python build_index.py
-```
-
-### 2. Unified API
-
-```bash
-cd unified-api
-npm install
-# .env
-MONGODB_URI=mongodb://localhost:27017
-SESSION_SECRET=change_me
-node server.js
-```
-
-### 3. Start everything
-
-```powershell
-.\start-unified.ps1 -App otakuai      # OtakuAI only
-.\start-unified.ps1 -App darkarchive  # Dark Archive only
-.\start-unified.ps1 -App both         # Both personas
+```text
+rag-service/         Unified FastAPI :8000 — server, PGVectorStore, generic ReAct agent, personas/
+rag-core/            Shared Python package — 3-tier pgvector memory, LLM clients, SSE, text utils
+unified-api/         Express :3001 — persona routing, auth, Socket.IO, RAG proxy
+unified-app/         Ionic Angular + Capacitor (1 canonical HomePage, 3 themes, Android builds)
+unified-e2e/         Playwright end-to-end tests
+docker-compose.yml   Full 5-container stack (postgres, mongo, rag-service, unified-api, web)
+personas.json        Single source of truth for personas (used by CI & local scripts)
+hooks/pre-push       Runs all 4 test suites before every git push
+build-apk.ps1        Local Android APK build & sign
+start-unified.ps1    Local non-Docker dev launcher
+devlog.md            Chronological engineering log
 ```
 
 ---
 
-## Building APKs
+## Quick Start (Docker — Recommended)
 
-### Local (one persona at a time)
+### 1. Pull local models in Docker Model Runner
 
-```powershell
-.\build-apk.ps1
+Enable **Docker Model Runner** in Docker Desktop, then pull the chat and embedding models:
+
+```bash
+docker model pull ai/llama3.2
+docker model pull hf.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0
+docker model configure --mode embedding hf.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0
 ```
 
-Swaps Android persona files, runs Gradle, signs, installs via ADB.
+> **Windows AMD iGPU note:** If `llama.cpp` reports a Vulkan extension error (`vk::PhysicalDevice::createDevice: ErrorExtensionNotPresent`), run:
+> ```bash
+> docker model configure ai/llama3.2 -- --device none
+> docker model configure --mode embedding hf.co/nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0 -- --device none
+> ```
 
-### CI — both APKs in parallel (GitHub Actions)
+### 2. Configure `.env`
 
-Push to `main` or trigger manually via **Actions → Build & Sign APK → Run workflow**.
+```bash
+cp .env.example .env
+```
 
-The workflow uses a matrix strategy (`persona: [otakuai, darkarchive]`). Each job runs on a separate runner simultaneously:
+Toggle between **100% local Docker Model Runner** and **Groq Cloud API** with a single flag in `.env`:
 
-- **otakuai job** — builds `production-otakuai` Angular config, uses default Android files
-- **darkarchive job** — builds `production` Angular config, then swaps `applicationId`, `strings.xml`, icons, and background color before Gradle
+```env
+USE_GROQ=false          # false = Docker Model Runner (local), true = Groq API + local fallback
+GROQ_API_KEY=...        # only required when USE_GROQ=true
+INTERNAL_API_TOKEN=...  # shared secret between unified-api and rag-service
+SESSION_SECRET=...      # Express session signing secret
+```
 
-Both signed APKs are uploaded as artifacts (`otakuai-debug-<run>`, `darkarchive-debug-<run>`).
+### 3. Start the full stack
 
-**Required secrets** (Settings → Secrets → Actions):
+```bash
+docker compose up -d --build
+```
 
-| Secret | Value |
-|---|---|
-| `ANDROID_KEYSTORE_BASE64` | `base64 -w0 your.jks` |
-| `ANDROID_KEYSTORE_PASSWORD` | keystore password |
-| `ANDROID_KEY_ALIAS` | key alias |
-| `ANDROID_KEY_PASSWORD` | key password |
+Open:
+- **Dark Archive:** http://localhost:8100
+- **OtakuAI:** http://localhost:8101
+- **Omniverse:** http://localhost:8102
 
-If secrets are not set, the CI generates a throwaway keystore — the APK installs but OTA updates won't work across runs.
+---
+
+## Running Tests
+
+All 4 test suites (**309 tests**) run automatically via `hooks/pre-push` before every `git push`:
+
+```bash
+cd unified-app && npx jest --config jest.config.js --no-coverage   # 161 tests
+cd unified-api && npx jest --forceExit --no-coverage               #  82 tests
+cd rag-service && python -m pytest -q                              #  50 tests
+cd rag-core    && python -m pytest -q                              #  16 tests
+```
+
+---
+
+## Building Android APKs
+
+Push to `main` or trigger **Actions → Build & Sign APK → Run workflow**. The GitHub Actions matrix reads `personas.json` and builds signed APKs for all 3 personas (`omniverse`, `otakuai`, `darkarchive`) in parallel.
+
+Required repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
 ---
 
 ## Auth & Guest Mode
 
-Guests chat immediately with no account — identified by a UUID in `localStorage` sent as `x-device-id`. Registering merges guest history into the new account. Logged-in users get cross-device history per universe synced via MongoDB.
-
-Sessions use `HttpOnly; Secure; SameSite=None` cookies stored in a shared `unified_sessions` MongoDB collection, so one cookie works across both personas.
+- Guests can chat immediately without an account.
+- Authenticated users get cross-device chat history synced in MongoDB (`unified_sessions` cookie shared across all 3 personas) and persona-scoped long-term memory in PostgreSQL (`user_memories`).
