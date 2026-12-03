@@ -12,17 +12,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
-const UNIVERSES = [
-  { label: 'All'        },
-  { label: 'One Piece'  },
-  { label: 'Naruto'     },
-  { label: 'Bleach'     },
-  { label: 'AOT'        },
-  { label: 'Tokyo Ghoul'},
-  { label: 'Death Note' },
-];
+const UNIVERSES = PERSONA.universes;
+const LAST_UNIVERSE = UNIVERSES[UNIVERSES.length - 1];
 
 describe('Universe Selection', () => {
 
@@ -30,9 +24,9 @@ describe('Universe Selection', () => {
     await switchToWebView();
   });
 
-  it('shows all 7 universe chips', async () => {
+  it(`shows all ${UNIVERSES.length} universe chips`, async () => {
     const chips = await ChatPage.universeChips;
-    expect(chips.length).toBe(7);
+    expect(chips.length).toBe(UNIVERSES.length);
   });
 
   it('"All" chip is active by default', async () => {
@@ -43,7 +37,7 @@ describe('Universe Selection', () => {
 
   // ── Active class moves to each universe chip when tapped ─────────────────────
 
-  for (const { label } of UNIVERSES.slice(1)) {
+  for (const label of UNIVERSES.slice(1)) {
     it(`activates "${label}" chip and deactivates previous`, async () => {
       await ChatPage.selectUniverse(label);
       await driver.pause(400);
@@ -57,11 +51,10 @@ describe('Universe Selection', () => {
   // ── Idempotent selection ──────────────────────────────────────────────────────
 
   it('selecting the same universe again keeps it active', async () => {
-    // Death Note was selected in the loop above — select it again
-    await ChatPage.selectUniverse('Death Note');
+    await ChatPage.selectUniverse(LAST_UNIVERSE);
     await driver.pause(300);
 
-    const chip    = await ChatPage.universeChip('Death Note');
+    const chip    = await ChatPage.universeChip(LAST_UNIVERSE);
     const classes = await chip.getAttribute('class');
     expect(classes).toContain('universe-active');
   });

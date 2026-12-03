@@ -14,6 +14,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('Input Behaviour', () => {
@@ -37,7 +38,7 @@ describe('Input Behaviour', () => {
   });
 
   it('send button is enabled after typing text', async () => {
-    await ChatPage.typeQuestion('Who is Luffy?');
+    await ChatPage.typeQuestion(PERSONA.sampleQuestion);
 
     // Ionic sets/removes the disabled attribute reactively after Angular change detection
     await driver.waitUntil(async () => {

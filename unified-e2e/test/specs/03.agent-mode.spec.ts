@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, appHasUniverses } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('Agent Mode', () => {
@@ -46,11 +47,9 @@ describe('Agent Mode', () => {
   });
 
   it('input placeholder changes to agent-mode text', async () => {
-    // When agentMode is true: placeholder = 'Ask a complex question...'
-    // When agentMode is false: placeholder = 'Ask anything anime & manga...'
     const input       = await ChatPage.chatInput;
     const placeholder = await input.getAttribute('placeholder');
-    expect(placeholder).toContain('complex question');
+    expect(placeholder).toMatch(/complex|deepscan|investigation/i);
   });
 
   it('tapping agent toggle again hides the agent bar', async () => {
@@ -84,7 +83,7 @@ describe('Agent Mode', () => {
 
     // Now switch universe — the BehaviorSubject for agentMode is independent
     // of universe state, so toggling should not reset it
-    await ChatPage.selectUniverse('Naruto');
+    await ChatPage.selectUniverse(PERSONA.secondaryUniverse);
     await driver.pause(300);
 
     const stillVisible = await agentBar.isDisplayed().catch(() => false);

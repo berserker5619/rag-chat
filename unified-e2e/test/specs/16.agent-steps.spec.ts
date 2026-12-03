@@ -15,6 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome, appHasUniverses } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('Agent Steps Expansion', () => {
@@ -43,7 +44,7 @@ describe('Agent Steps Expansion', () => {
 
     // Send a question that triggers multi-step reasoning
     baselineCount = await ChatPage.assistantMessageCount();
-    await ChatPage.sendQuestion('Who is the strongest One Piece character and why?');
+    await ChatPage.sendQuestion(PERSONA.agentQuestion);
 
     // Wait for the agent message to finish streaming (up to 4 min).
     const t0 = Date.now();

@@ -16,21 +16,22 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome, appHasUniverses } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 const BOOKMARK_FIXTURES = [
   {
     id       : 'bm-test-1',
-    content  : 'Roronoa Zoro is a swordsman who aims to become the greatest in the world.',
-    sources  : ['onepiece.fandom.com/wiki/Roronoa_Zoro'],
-    universe : 'onepiece',
+    content  : PERSONA.bookmarkFixture.content,
+    sources  : PERSONA.bookmarkFixture.sources,
+    universe : PERSONA.bookmarkFixture.universe,
     timestamp: new Date(Date.now() - 3600_000).toISOString(),
   },
   {
     id       : 'bm-test-2',
-    content  : 'Naruto Uzumaki is the seventh Hokage of the Hidden Leaf Village.',
-    sources  : ['naruto.fandom.com/wiki/Naruto_Uzumaki'],
-    universe : 'naruto',
+    content  : `${PERSONA.bookmarkFixture.question} — ${PERSONA.bookmarkFixture.content}`,
+    sources  : PERSONA.bookmarkFixture.sources,
+    universe : PERSONA.bookmarkFixture.universe,
     timestamp: new Date(Date.now() - 7200_000).toISOString(),
   },
 ];

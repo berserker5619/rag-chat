@@ -10,6 +10,8 @@
 // Call switchToNative() when you need to dismiss Android system dialogs.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { PERSONA } from './persona';
+
 const WEBVIEW_READY_TIMEOUT = 40_000; // ms to wait for WebView to initialize
 const WEBVIEW_POLL_INTERVAL = 1_000;
 
@@ -24,7 +26,8 @@ export async function switchToWebView(): Promise<void> {
     // getContexts() returns something like:
     //   ['NATIVE_APP', 'WEBVIEW_io.ionic.starter']
     const contexts = await driver.getContexts() as string[];
-    const webview  = contexts.find(c => c.startsWith('WEBVIEW'));
+    const expected = `WEBVIEW_${PERSONA.pkg}`;
+    const webview  = contexts.find(c => c === expected) ?? contexts.find(c => c.startsWith('WEBVIEW'));
 
     if (webview) {
       await driver.switchContext(webview);

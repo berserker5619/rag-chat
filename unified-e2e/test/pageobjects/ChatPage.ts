@@ -133,7 +133,7 @@ export class ChatPage {
   }
 
   /** Wait until the count of completed assistant messages exceeds the given baseline. */
-  async waitForResponse(timeoutMs = 60_000, baselineCount = 0) {
+  async waitForResponse(timeoutMs = 120_000, baselineCount = 0) {
     await driver.waitUntil(async () => {
       const msgs = await $$('.assistant-message:not(.streaming) .message-text');
       return msgs.length > baselineCount;

@@ -10,6 +10,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 /** Click a button inside ion-alert's shadow DOM by partial text match. */
@@ -43,7 +44,7 @@ describe('Clear Chat', () => {
     // A network-error response still creates a real assistant message.
     msgCountBeforeSend = await ChatPage.assistantMessageCount();
 
-    await ChatPage.typeQuestion('Who is Luffy?');
+    await ChatPage.typeQuestion(PERSONA.sampleQuestion);
     await (await ChatPage.sendButton).click();
 
     // Wait for the user message bubble to appear
@@ -52,9 +53,8 @@ describe('Clear Chat', () => {
     }, { timeout: 10_000, timeoutMsg: 'User message did not appear after send' });
 
     // Wait for any response (success or error — both produce an assistant message).
-    // 60s headroom: Dark Archive's foundation-rag (reranker + 467k chunks) answers
-    // in ~30s, too close to a 30s cap.
-    await ChatPage.waitForResponse(60_000, msgCountBeforeSend);
+    // 120s headroom for local CPU LLM inference (Docker Model Runner ai/llama3.2).
+    await ChatPage.waitForResponse(120_000, msgCountBeforeSend);
   });
 
   // ── Pre-conditions ────────────────────────────────────────────────────────────
@@ -64,7 +64,7 @@ describe('Clear Chat', () => {
     expect(userMsgs.length).toBeGreaterThan(0);
 
     const text = await userMsgs[userMsgs.length - 1].getText();
-    expect(text).toContain('Luffy');
+    expect(text).toContain(PERSONA.sampleKeyword);
   });
 
   // ── Clear with Cancel (no-op) ────────────────────────────────────────────────

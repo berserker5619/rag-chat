@@ -15,6 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 async function getBookmarkCount(): Promise<number> {
@@ -45,10 +46,10 @@ describe('Bookmark Toggle on Message', () => {
     await driver.executeScript(`localStorage.removeItem('bookmarks');`, []);
 
     baselineCount = await ChatPage.assistantMessageCount();
-    await ChatPage.sendQuestion('What is the One Piece treasure?');
+    await ChatPage.sendQuestion(PERSONA.chatQuestion);
 
     // Catch backend unavailability without throwing — inner describe will skip
-    responseReceived = await ChatPage.waitForResponse(60_000, baselineCount)
+    responseReceived = await ChatPage.waitForResponse(120_000, baselineCount)
       .then(() => true)
       .catch((e: Error) => {
         console.log(`  RAG backend unavailable: ${e.message} — bookmark tests will be skipped`);

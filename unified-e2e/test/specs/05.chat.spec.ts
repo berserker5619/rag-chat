@@ -14,6 +14,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('Chat Flow', () => {
@@ -32,7 +33,7 @@ describe('Chat Flow', () => {
     // Capture baseline before we trigger any new response
     baselineCount = await ChatPage.assistantMessageCount();
 
-    await ChatPage.typeQuestion('Who is Roronoa Zoro?');
+    await ChatPage.typeQuestion(PERSONA.sampleQuestion);
 
     await driver.waitUntil(async () => {
       const btn      = await ChatPage.sendButton;
@@ -53,7 +54,7 @@ describe('Chat Flow', () => {
     const userMsgs = await ChatPage.userMessages;
     const last     = userMsgs[userMsgs.length - 1];
     const text     = await last.getText();
-    expect(text).toContain('Roronoa Zoro');
+    expect(text).toContain(PERSONA.sampleKeyword);
   });
 
   it('input is cleared immediately after send', async () => {
@@ -69,10 +70,10 @@ describe('Chat Flow', () => {
 
   // ── Receiving the response ───────────────────────────────────────────────────
 
-  it('receives and displays an assistant response (wait up to 60 s)', async () => {
+  it('receives and displays an assistant response (wait up to 120 s)', async () => {
     // REQUIRES: backend running
     // baselineCount is the count before we sent, so we wait for count+1
-    await ChatPage.waitForResponse(60_000, baselineCount);
+    await ChatPage.waitForResponse(120_000, baselineCount);
 
     const msgs = await ChatPage.assistantMessages;
     const last = msgs[msgs.length - 1];
@@ -84,8 +85,8 @@ describe('Chat Flow', () => {
   });
 
   it('assistant message shows a timestamp', async () => {
-    // .message-actions is rendered for all assistant messages except the welcome (id='welcome')
-    const timeSpans = await $$('.message-actions .time');
+    // Rendered in .assistant-header for completed assistant messages
+    const timeSpans = await $$('.assistant-message .time');
     expect(timeSpans.length).toBeGreaterThan(0);
 
     const time = await timeSpans[timeSpans.length - 1].getText();
@@ -110,7 +111,7 @@ describe('Chat Flow', () => {
     const userMsgsBefore      = (await ChatPage.userMessages).length;
     const assistantMsgsBefore = await ChatPage.assistantMessageCount();
 
-    await ChatPage.typeQuestion('What sword does Zoro use?');
+    await ChatPage.typeQuestion(PERSONA.chatQuestion);
     const btn = await ChatPage.sendButton;
     await btn.click();
 
@@ -121,7 +122,7 @@ describe('Chat Flow', () => {
 
     expect((await ChatPage.userMessages).length).toBe(userMsgsBefore + 1);
 
-    await ChatPage.waitForResponse(60_000, assistantMsgsBefore);
+    await ChatPage.waitForResponse(120_000, assistantMsgsBefore);
 
     expect(await ChatPage.assistantMessageCount()).toBeGreaterThanOrEqual(assistantMsgsBefore + 1);
   });

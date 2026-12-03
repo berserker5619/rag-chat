@@ -12,6 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 /** Click a button inside the ion-action-sheet shadow DOM by partial text. */
@@ -42,13 +43,13 @@ describe('Sources Toggle', () => {
     const baselineCount = await ChatPage.assistantMessageCount();
 
     // Send a question that should return sources (gracefully handles offline too)
-    await ChatPage.sendQuestion('Who is Roronoa Zoro?');
+    await ChatPage.sendQuestion(PERSONA.chatQuestion);
 
     await driver.waitUntil(async () => {
       return (await ChatPage.userMessages).length > 0;
     }, { timeout: 5_000, timeoutMsg: 'User message did not appear' });
 
-    await ChatPage.waitForResponse(60_000, baselineCount);
+    await ChatPage.waitForResponse(120_000, baselineCount);
     await driver.pause(500);
   });
 

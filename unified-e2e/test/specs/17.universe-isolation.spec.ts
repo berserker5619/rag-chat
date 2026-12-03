@@ -8,10 +8,11 @@
 // CONCEPT: ChatService holds a Map<string, Message[]> keyed by universe.
 // setUniverse(key) swaps the active message list so each universe has its own
 // independent thread. This spec exploits that: type a message in "All", switch
-// to "Naruto", verify it's empty, switch back, verify it's restored.
+// to a secondary universe, verify it's empty, switch back, verify it's restored.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 /** JS helper shared in clear-chat spec — click the alert button by text. */
@@ -33,6 +34,8 @@ async function clickAlertClear() {
   }, { timeout: 5_000, interval: 300, timeoutMsg: 'Clear button not found in alert' });
 }
 
+const SECOND_UNIVERSE = PERSONA.secondaryUniverse;
+
 describe('Universe Message Isolation', () => {
 
   before(async () => {
@@ -51,7 +54,7 @@ describe('Universe Message Isolation', () => {
   });
 
   it('typing and sending a question in "All" creates a user message', async () => {
-    await ChatPage.typeQuestion('What is a Devil Fruit?');
+    await ChatPage.typeQuestion(PERSONA.sampleQuestion);
     await (await ChatPage.sendButton).click();
 
     await driver.waitUntil(async () => {
@@ -59,18 +62,18 @@ describe('Universe Message Isolation', () => {
     }, { timeout: 5_000, timeoutMsg: 'User message did not appear in "All" universe' });
 
     const text = await (await ChatPage.userMessages)[0].getText();
-    expect(text).toContain('Devil Fruit');
+    expect(text).toContain(PERSONA.sampleKeyword);
   });
 
-  it('switching to "Naruto" shows no user messages', async () => {
-    await ChatPage.selectUniverse('Naruto');
+  it(`switching to "${SECOND_UNIVERSE}" shows no user messages`, async () => {
+    await ChatPage.selectUniverse(SECOND_UNIVERSE);
     await driver.pause(500);
 
     const msgs = await ChatPage.userMessages;
     expect(msgs.length).toBe(0);
   });
 
-  it('"Naruto" universe shows only the welcome state (no carried-over messages)', async () => {
+  it(`"${SECOND_UNIVERSE}" universe shows only the welcome state (no carried-over messages)`, async () => {
     const tipsPanel = await ChatPage.tipsPanel;
     const hasTips   = await tipsPanel.isDisplayed().catch(() => false);
     const userMsgs  = await ChatPage.userMessages;
@@ -88,11 +91,11 @@ describe('Universe Message Isolation', () => {
     }, { timeout: 5_000, timeoutMsg: '"All" messages did not restore after switching back' });
 
     const text = await (await ChatPage.userMessages)[0].getText();
-    expect(text).toContain('Devil Fruit');
+    expect(text).toContain(PERSONA.sampleKeyword);
   });
 
-  it('"Naruto" universe is still empty when revisited', async () => {
-    await ChatPage.selectUniverse('Naruto');
+  it(`"${SECOND_UNIVERSE}" universe is still empty when revisited`, async () => {
+    await ChatPage.selectUniverse(SECOND_UNIVERSE);
     await driver.pause(500);
 
     const msgs = await ChatPage.userMessages;

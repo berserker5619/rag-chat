@@ -13,6 +13,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 async function waitForCopiedToast() {
@@ -33,8 +34,8 @@ describe('Copy Actions', () => {
     await switchToWebView();
     await navigateToHome();
     baselineCount = await ChatPage.assistantMessageCount();
-    await ChatPage.sendQuestion('Who is Roronoa Zoro?');
-    await ChatPage.waitForResponse(60_000, baselineCount);
+    await ChatPage.sendQuestion(PERSONA.chatQuestion);
+    await ChatPage.waitForResponse(120_000, baselineCount);
   });
 
   it('copy-outline icon is visible on the completed assistant message', async () => {

@@ -1,5 +1,7 @@
 import { Options } from '@wdio/types';
+import fs from 'fs';
 import path from 'path';
+import { PERSONA } from './test/helpers/persona';
 
 // ─── How Appium works ─────────────────────────────────────────────────────────
 //
@@ -20,23 +22,25 @@ import path from 'path';
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── Target app selection ──────────────────────────────────────────────────
-// The same suite runs against either persona. Select with APP_TARGET=darkarchive
-// (default otakuai). Both apps share functionality; OtakuAI additionally has the
-// universe selector, so the universe-only specs are excluded for Dark Archive.
-const APP_TARGET = (process.env.APP_TARGET || 'otakuai').toLowerCase();
+// Driven by APP_TARGET env var ('otakuai' | 'darkarchive' | 'omniverse') via
+// test/helpers/persona.ts. Personas without universes or a theme toggle skip
+// those respective specs automatically.
+const APK_PATH = path.resolve(__dirname, PERSONA.apk);
+const USE_LOCAL_APK = process.env.SKIP_INSTALL !== '1' && fs.existsSync(APK_PATH);
 
-const TARGETS: Record<string, { pkg: string; apk: string }> = {
-  otakuai:     { pkg: 'com.otakuai.app',     apk: '../otakuai-debug.apk' },
-  darkarchive: { pkg: 'com.darkarchive.app', apk: '../darkarchive-debug.apk' },
-};
-const TARGET = TARGETS[APP_TARGET] || TARGETS.otakuai;
-
-// Specs that test features OtakuAI has but Dark Archive does not.
-const OTAKUAI_ONLY_SPECS = [
+const UNIVERSE_SPECS = [
   './test/specs/04.universe.spec.ts',          // universe selector
   './test/specs/17.universe-isolation.spec.ts', // per-universe message isolation
   './test/specs/20.universe-chips.spec.ts',     // universe-aware suggestion chips
-  './test/specs/12.theme-toggle.spec.ts',       // theme toggle (OtakuAI only)
+];
+
+const THEME_SPECS = [
+  './test/specs/12.theme-toggle.spec.ts',       // theme toggle
+];
+
+const EXCLUDE_SPECS = [
+  ...(!PERSONA.hasUniverses ? UNIVERSE_SPECS : []),
+  ...(!PERSONA.hasThemeToggle ? THEME_SPECS : []),
 ];
 
 export const config: Options.Testrunner = {
@@ -49,8 +53,7 @@ export const config: Options.Testrunner = {
 
   // ── Test files ────────────────────────────────────────────────────────────
   specs: ['./test/specs/**/*.spec.ts'],
-  // Dark Archive lacks the universe selector + theme toggle — skip those specs.
-  exclude: APP_TARGET === 'darkarchive' ? OTAKUAI_ONLY_SPECS : [],
+  exclude: EXCLUDE_SPECS,
 
   // ── Only 1 device at a time ───────────────────────────────────────────────
   maxInstances: 1,
@@ -62,14 +65,14 @@ export const config: Options.Testrunner = {
     // UiAutomator2 is the standard Android automation driver for Appium 2
     'appium:automationName': 'UiAutomator2',
 
-    // Path to the debug APK for the selected target — relative to this config file
-    'appium:app': path.resolve(__dirname, TARGET.apk),
+    // Path to the debug APK (omitted when SKIP_INSTALL=1 or already installed)
+    ...(USE_LOCAL_APK ? { 'appium:app': APK_PATH } : {}),
 
     // appPackage is the applicationId (differs per target). appActivity is the
-    // launch activity's CLASS — both APKs are built from one Capacitor project
+    // launch activity's CLASS — all APKs are built from one Capacitor project
     // (namespace com.otakuai.app), so the class is com.otakuai.app.MainActivity
-    // for both; only the applicationId is patched at build time.
-    'appium:appPackage' : TARGET.pkg,
+    // for all targets; only the applicationId is patched at build time.
+    'appium:appPackage' : PERSONA.pkg,
     'appium:appActivity': 'com.otakuai.app.MainActivity',
 
     // false = reinstall app fresh on each run (clean state)
@@ -139,7 +142,7 @@ export const config: Options.Testrunner = {
 
   // ── Hooks ─────────────────────────────────────────────────────────────────
   onPrepare() {
-    console.log('\n🤖 Starting OtakuAI E2E tests...');
+    console.log(`\n🤖 Starting ${PERSONA.displayName} E2E tests...`);
     console.log('📱 Make sure your Android device is connected and adb recognized.\n');
   },
 };

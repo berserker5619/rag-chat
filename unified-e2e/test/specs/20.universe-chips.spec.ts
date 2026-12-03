@@ -17,6 +17,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 async function getFirstChipText(): Promise<string> {
@@ -33,6 +34,9 @@ async function ensureTipsOpen() {
     await driver.pause(300);
   }
 }
+
+const UNI_A = PERSONA.secondaryUniverse;
+const UNI_B = PERSONA.tertiaryUniverse;
 
 describe('Universe-Aware Suggestion Chips', () => {
 
@@ -52,27 +56,27 @@ describe('Universe-Aware Suggestion Chips', () => {
     expect(allFirstChip.length).toBeGreaterThan(0);
   });
 
-  it('switching to "Naruto" replaces the chips with Naruto-specific content', async () => {
-    await ChatPage.selectUniverse('Naruto');
+  it(`switching to "${UNI_A}" replaces the chips with ${UNI_A}-specific content`, async () => {
+    await ChatPage.selectUniverse(UNI_A);
     await driver.pause(300);
 
     await ensureTipsOpen();
-    const narutoFirst = await getFirstChipText();
+    const uniAFirst = await getFirstChipText();
 
-    // "All" and "Naruto" must not share the same leading chip
-    expect(narutoFirst).not.toBe(allFirstChip);
-    expect(narutoFirst.length).toBeGreaterThan(0);
+    // "All" and UNI_A must not share the same leading chip
+    expect(uniAFirst).not.toBe(allFirstChip);
+    expect(uniAFirst.length).toBeGreaterThan(0);
   });
 
-  it('switching to "One Piece" shows One Piece-specific chips', async () => {
-    await ChatPage.selectUniverse('One Piece');
+  it(`switching to "${UNI_B}" shows ${UNI_B}-specific chips`, async () => {
+    await ChatPage.selectUniverse(UNI_B);
     await driver.pause(300);
 
     await ensureTipsOpen();
-    const opFirst = await getFirstChipText();
+    const uniBFirst = await getFirstChipText();
 
-    expect(opFirst).not.toBe(allFirstChip);
-    expect(opFirst.length).toBeGreaterThan(0);
+    expect(uniBFirst).not.toBe(allFirstChip);
+    expect(uniBFirst.length).toBeGreaterThan(0);
   });
 
   it('returning to "All" restores the original chip set', async () => {

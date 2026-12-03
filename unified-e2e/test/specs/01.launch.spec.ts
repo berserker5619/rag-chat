@@ -8,6 +8,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, logContexts, appHasUniverses } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage from '../pageobjects/ChatPage';
 
 describe('App Launch', () => {
@@ -27,11 +28,10 @@ describe('App Launch', () => {
     expect(text).toContain('///');
   });
 
-  it('renders all 7 universe selector chips', async function () {
-    if (!(await appHasUniverses())) this.skip(); // Dark Archive has no universes
+  it('renders all expected universe selector chips', async function () {
+    if (!(await appHasUniverses())) this.skip();
     const chips = await ChatPage.universeChips;
-    // All, One Piece, Naruto, Bleach, AOT, Tokyo Ghoul, Death Note
-    expect(chips.length).toBe(7);
+    expect(chips.length).toBe(PERSONA.universes.length);
   });
 
   it('shows the "All" chip as active by default', async function () {

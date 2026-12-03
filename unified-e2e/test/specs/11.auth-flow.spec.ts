@@ -16,6 +16,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { switchToWebView, navigateToHome } from '../helpers/context';
+import { PERSONA } from '../helpers/persona';
 import ChatPage     from '../pageobjects/ChatPage';
 import LoginPage    from '../pageobjects/LoginPage';
 import RegisterPage from '../pageobjects/RegisterPage';
@@ -25,7 +26,7 @@ import ProfilePage  from '../pageobjects/ProfilePage';
 
 const TS        = Date.now();
 const TEST_USER = `e2euser${TS}`;
-const TEST_EMAIL= `e2e${TS}@otakuai.test`;
+const TEST_EMAIL= `e2e${TS}@${PERSONA.testEmailDomain}`;
 const TEST_PASS = 'testpass123';
 
 // Shared state — set true only when registration succeeds so later tests can skip.
