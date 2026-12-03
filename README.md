@@ -18,7 +18,7 @@ Three AI encyclopedia & lore chat apps sharing **one** multi-persona FastAPI RAG
 - **Agent Mode (ReAct)** — multi-step reasoning (`lookup`, `search_wiki`, `compare_continuities`) streamed live via SSE & Socket.IO.
 - **Continuity Awareness (Omniverse)** — detects cross-timeline entities (Star Wars Canon vs Legends, Marvel Earth-616 vs MCU vs Ultimate, DC Prime Earth vs Elseworlds) and keeps continuities separated.
 - **3-Tier Context Memory Engine (`rag-core`)** — persona-scoped bi-temporal `user_memories` in `pgvector` with contextual query rewriting, composite similarity + recency + importance recall, Mem0-style `ADD/UPDATE/DELETE/NOOP` reconciliation, and `/memories` CRUD endpoints.
-- **Full-Width Editorial UI** — single shared `HomePage` styled per persona via CSS themes (Omniverse **Celestial Gold & Deep Nebula** + Armillary Rings nexus logo, OtakuAI neon cyan/violet, Dark Archive crimson/obsidian), rich markdown rendering (tables, headings, blockquotes, code blocks) with `SecurityContext.HTML` XSS sanitization, source citations, bookmarks, and cross-device accounts.
+- **Full-Width Editorial UI** — single shared `HomePage` styled per persona via CSS themes (Omniverse Celestial Gold & Deep Nebula + Armillary Rings nexus logo, OtakuAI neon cyan/violet, Dark Archive crimson/obsidian), rich markdown rendering (tables, headings, blockquotes, code blocks) with `SecurityContext.HTML` XSS sanitization, source citations, bookmarks, and cross-device accounts.
 - **Local-First or Cloud LLM (`USE_GROQ` flag)** — run 100% locally via **Docker Model Runner** (`USE_GROQ=false`) or use **Groq API** (`USE_GROQ=true`) with automatic local fallback.
 
 ---
